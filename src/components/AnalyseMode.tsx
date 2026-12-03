@@ -3,6 +3,7 @@ import { QueryPanel } from './analyse/QueryPanel'
 import { UsagePasteBox } from './analyse/UsagePasteBox'
 import { DailyVolumePanel } from './analyse/DailyVolumePanel'
 import { LicensingPanel } from './analyse/LicensingPanel'
+import { IsocOptInPanel } from './analyse/IsocOptInPanel'
 import { SavingsReport } from './analyse/SavingsReport'
 import { analyseUsage, type LicensingInput } from '../utils/analysis'
 import { usePricing } from '../contexts/PricingContext'
@@ -53,6 +54,9 @@ export function AnalyseMode() {
       {/* Offered only once there is something to improve — an optional second
           query in front of a first-time user is just another obstacle. */}
       {parsed && <LicensingPanel value={licensing} onChange={setLicensing} />}
+      {result && parsed && (
+        <IsocOptInPanel rows={parsed.rows} todayAfterTierAndGrantsUsd={result.currentMonthlyUsd} />
+      )}
       {parsed && <DailyVolumePanel parsed={daily} onParsed={setDaily} />}
 
       {/* `result` is only ever non-null when `parsed` is, but the compiler

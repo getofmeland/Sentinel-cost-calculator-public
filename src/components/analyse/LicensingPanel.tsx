@@ -124,8 +124,7 @@ export function LicensingPanel({ value, onChange }: Props) {
       </div>
       <p className="text-[11px] text-light/60 leading-relaxed">
         From {formatUkDate(BILLING_RULES.defenderIsocOptInDate)}, existing Sentinel customers with Microsoft 365 E5,
-        E7 or Defender Suite can opt into Defender ISOC. Additional ingestion is then a per-GB rate.
-        The UK South price list for that meter has no commitment tiers. This report still prices classic Sentinel.
+        E7 or Defender Suite can opt into Defender ISOC. The check below prices that against this workspace.
       </p>
     </div>
   )
