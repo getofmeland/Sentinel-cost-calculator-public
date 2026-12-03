@@ -1,49 +1,51 @@
-import { computeTierOptions, defenderIsocMonthlyUsd, isocSavingVersusClassicMonthly, promoTierSignupOpen } from '../utils/tiers'
-import { BILLING_RULES, DAYS_PER_MONTH, STATIC_PRICING_BUNDLE, type AnalyticsBillingMode } from '../data/pricing'
-import { ISOC_ELIGIBLE_LICENCES_LABEL, isocBillingAllowed, type M365Licence } from '../data/licenceBenefits'
+import { computeTierOptions, promoTierSignupOpen } from '../utils/tiers'
+import { BILLING_RULES, type AnalyticsBillingMode } from '../data/pricing'
+import { isocBillingAllowed, type M365Licence } from '../data/licenceBenefits'
 import { IsocTerms } from './IsocTerms'
 import { usePricing } from '../contexts/PricingContext'
 import { TierTable } from './TierTable'
 import { BreakevenChart } from './BreakevenChart'
 import { formatUkDate } from '../utils/dates'
 import { fmtCurrency } from '../utils/currency'
+import type { IsocMonthly } from '../utils/isoc'
+import { p2AllowanceChangesTheCheaperSide } from '../utils/billingComparison'
 
 interface Props {
   /** Analytics GB after licence grants. Commitment tiers are sized on this. */
   analyticsGbPerDay: number
-  /** Additional Analytics GB billed on the ISOC meter. Included Defender and Entra data is already removed. */
-  isocPaidGbPerDay: number
-  /** GB/day left off the ISOC meter because Microsoft lists it as included benefit data */
-  isocIncludedGbPerDay: number
-  /** Recommended classic Analytics cost for the month, net of grants and the best commitment tier */
-  classicAnalyticsMonthlyUsd: number
+  /** Recommended classic total for the month, including lake, retention and compute */
+  classicMonthlyUsd: number
+  /** Label of the recommended classic commitment tier, or pay-as-you-go */
+  classicTierLabel: string
+  /** Defender ISOC total, P2 allowance not applied */
+  isocMonthlyUsd: number
+  /** Same total with the unconfirmed P2 allowance taken off */
+  isocWithP2MonthlyUsd: number
+  isoc: IsocMonthly
   /** Data Lake GB/day — excluded from commitment tier pricing */
   dataLakeGbPerDay?: number
   analyticsBilling: AnalyticsBillingMode
-  onAnalyticsBillingChange: (mode: AnalyticsBillingMode) => void
   licence: M365Licence
 }
 
 export function TierComparison({
   analyticsGbPerDay,
-  isocPaidGbPerDay,
-  isocIncludedGbPerDay,
-  classicAnalyticsMonthlyUsd,
+  classicMonthlyUsd,
+  classicTierLabel,
+  isocMonthlyUsd,
+  isocWithP2MonthlyUsd,
+  isoc,
   dataLakeGbPerDay = 0,
   analyticsBilling,
-  onAnalyticsBillingChange,
   licence,
 }: Props) {
-  const { pricing, fxRate, displayCurrency, eurRate, defenderIsocRateNote } = usePricing()
+  const { pricing, fxRate, displayCurrency, eurRate } = usePricing()
   const isocEligible = isocBillingAllowed(licence)
+  const comparing = isocEligible && analyticsBilling === 'compare'
+  const isocOnly = isocEligible && analyticsBilling === 'defender-isoc'
   const options = computeTierOptions(analyticsGbPerDay, pricing, fxRate, promoTierSignupOpen())
-  const isocDaily = isocPaidGbPerDay * pricing.defenderIsocRateUsd
-  const isocMonthly = defenderIsocMonthlyUsd(isocPaidGbPerDay, pricing.defenderIsocRateUsd)
-  // A UK South ISOC fallback must not be compared with another region's live pay-as-you-go rate.
-  const paygRateForIsoc = defenderIsocRateNote ? STATIC_PRICING_BUNDLE.paygRateUsd : pricing.paygRateUsd
-  const paygMonthly = isocPaidGbPerDay * paygRateForIsoc * DAYS_PER_MONTH
-  const vsPaygPct = paygMonthly > 0 ? ((paygMonthly - isocMonthly) / paygMonthly) * 100 : 0
-  const vsClassic = isocSavingVersusClassicMonthly(classicAnalyticsMonthlyUsd, isocMonthly)
+  const difference = classicMonthlyUsd - isocMonthlyUsd
+  const p2WouldFlip = p2AllowanceChangesTheCheaperSide(classicMonthlyUsd, isocMonthlyUsd, isocWithP2MonthlyUsd)
 
   function fmt(usd: number, decimals = 2) {
     return fmtCurrency(usd, displayCurrency, fxRate, eurRate, decimals)
@@ -65,76 +67,75 @@ export function TierComparison({
         )}
       </div>
 
-      <fieldset className="px-6 py-4 border-b border-white/10 bg-dark/40">
-        <legend className="text-[11px] font-semibold text-light/60 uppercase tracking-widest">
-          Analytics billing
-        </legend>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label className={`flex gap-3 rounded-lg border px-3 py-3 cursor-pointer ${analyticsBilling === 'classic' ? 'border-primary bg-primary/10' : 'border-white/15'}`}>
-            <input
-              type="radio"
-              name="analytics-billing"
-              className="mt-0.5 accent-primary"
-              checked={analyticsBilling === 'classic'}
-              onChange={() => onAnalyticsBillingChange('classic')}
-            />
-            <span>
-              <span className="block text-sm font-medium text-light">Sentinel pay-as-you-go and commitment tiers</span>
-              <span className="block text-xs text-light/60 mt-1">
-                {fmt(pricing.paygRateUsd)}/GB pay-as-you-go. Commitment tiers below apply to Analytics volume only.
-              </span>
-            </span>
-          </label>
-          <label className={`flex gap-3 rounded-lg border px-3 py-3 ${isocEligible ? 'cursor-pointer' : 'opacity-60'} ${analyticsBilling === 'defender-isoc' ? 'border-primary bg-primary/10' : 'border-white/15'}`}>
-            <input
-              type="radio"
-              name="analytics-billing"
-              className="mt-0.5 accent-primary"
-              checked={analyticsBilling === 'defender-isoc'}
-              disabled={!isocEligible}
-              onChange={() => { if (isocEligible) onAnalyticsBillingChange('defender-isoc') }}
-            />
-            <span>
-              <span className="block text-sm font-medium text-light">Defender ISOC</span>
-              <span className="block text-xs text-light/60 mt-1">
-                {fmt(pricing.defenderIsocRateUsd)}/GB. No commitment tiers were in the UK South price list.
-                {isocEligible && (
-                  <> {fmt(isocDaily, 0)}/day · {fmt(isocMonthly, 0)}/month on additional data.</>
-                )}
-              </span>
-              {isocEligible && (
-                <span className="block text-xs text-light/60 mt-1">
-                  {fmt(Math.abs(vsClassic), 0)}/month {vsClassic >= 0 ? 'under' : 'above'} the recommended classic Analytics cost
-                  {isocPaidGbPerDay > 0 && vsPaygPct !== 0 && (
-                    <> · {Math.abs(vsPaygPct).toFixed(0)}% {vsPaygPct > 0 ? 'under' : 'above'} {defenderIsocRateNote ? 'the UK South pay-as-you-go rate' : 'pay-as-you-go on that additional volume'}</>
-                  )}.
-                </span>
+      {(comparing || isocOnly) && (
+        <div className={`px-6 py-4 border-b border-white/10 grid gap-4 ${comparing ? 'lg:grid-cols-3' : ''}`}>
+          {comparing && (
+            <div>
+              <h3 className="text-sm font-semibold text-light">Classic</h3>
+              <p className="text-xs text-light/60 mt-1">{classicTierLabel}</p>
+              <p className="text-2xl font-bold font-mono text-light mt-2">{fmt(classicMonthlyUsd, 0)}<span className="text-xs font-normal text-light/60">/mo</span></p>
+            </div>
+          )}
+          <div>
+            <h3 className="text-sm font-semibold text-light">Defender ISOC</h3>
+            <p className="text-2xl font-bold font-mono text-light mt-2">{fmt(isocMonthlyUsd, 0)}<span className="text-xs font-normal text-light/60">/mo</span></p>
+            <ul className="mt-2 space-y-1 text-xs text-light/60">
+              <li className="flex justify-between gap-3"><span>Additional ingestion</span><span className="font-mono">{fmt(isoc.ingestionUsd, 0)}</span></li>
+              <li className="flex justify-between gap-3"><span>Data Lake ingestion</span><span className="font-mono">{fmt(isoc.dataLakeIngestionUsd, 0)}</span></li>
+              <li className="flex justify-between gap-3"><span>Defender retention</span><span className="font-mono">{fmt(isoc.defenderRetentionUsd, 0)}</span></li>
+              <li className="flex justify-between gap-3"><span>Other retention</span><span className="font-mono">{fmt(isoc.otherRetentionUsd, 0)}</span></li>
+            </ul>
+            <p className="text-xs text-light/60 mt-2">
+              {isoc.includedGbPerDay.toFixed(2)} GB/day included. {isoc.paidGbPerDay.toFixed(2)} GB/day on the ISOC meter.
+            </p>
+            <IsocTerms />
+          </div>
+          {comparing && (
+            <div>
+              <h3 className="text-sm font-semibold text-light">Difference</h3>
+              <p className="text-2xl font-bold font-mono text-light mt-2">
+                {fmt(Math.abs(difference), 0)}
+                <span className="text-xs font-normal text-light/60">/mo</span>
+              </p>
+              <p className="text-xs text-light/60 mt-1">
+                {Math.abs(difference) < 0.01
+                  ? 'The two totals match.'
+                  : difference > 0
+                    ? 'Defender ISOC is lower.'
+                    : 'Classic Sentinel is lower.'}
+              </p>
+              {p2WouldFlip && (
+                <p className="mt-3 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-xs text-light/80">
+                  <span className="font-semibold text-accent-text">P2 allowance unconfirmed.</span>{' '}
+                  Applying the 500 MB per server would change which is cheaper.
+                  ISOC is {fmt(isocMonthlyUsd, 0)} without it and {fmt(isocWithP2MonthlyUsd, 0)} if it covers the ISOC meter.
+                  Microsoft has not said whether it does, so the total above leaves it off.
+                </p>
               )}
-              {defenderIsocRateNote && (
-                <span className="block text-xs text-light/60 mt-1">{defenderIsocRateNote}</span>
-              )}
-            </span>
-          </label>
+            </div>
+          )}
         </div>
-        <p className="text-xs text-light/60 mt-3 leading-relaxed">
-          {isocEligible
-            ? `${ISOC_ELIGIBLE_LICENCES_LABEL} customers can use Defender ISOC. ${isocIncludedGbPerDay.toFixed(2)} GB/day of listed Defender for Endpoint (including server Device* telemetry), Identity and Office 365 data is left off the charge. Entra ID stays on the paid meter: the billing page lists sign-in and Graph API audit tables, but this source also models non-interactive sign-ins, managed-identity sign-ins and directory audit logs, which that list does not name. Defender for Cloud Apps stays on the paid meter for the same reason: it mixes included CloudAppEvents with unlisted Shadow IT discovery. There is no published split of either source, so keeping them on the meter makes the total an upper bound.`
-            : `Defender ISOC needs ${ISOC_ELIGIBLE_LICENCES_LABEL}. Select one of those licences to compare it.`}
-        </p>
-        {isocEligible && <IsocTerms />}
-      </fieldset>
+      )}
 
-      <TierTable options={options} billableGbPerDay={analyticsGbPerDay} />
+      {!isocOnly && (
+        <>
+          {comparing && (
+            <div className="px-6 pt-4">
+              <h3 className="text-sm font-semibold text-light">Classic Sentinel: commitment tiers</h3>
+            </div>
+          )}
+          <TierTable options={options} billableGbPerDay={analyticsGbPerDay} />
+        </>
+      )}
 
-      <div className="border-t border-white/10" />
-
-      {/* Chart section */}
-      <div className="px-6 py-4">
+      {!isocOnly && (
+      <div className="px-6 py-4 border-t border-white/10">
         <h3 className="text-sm font-semibold text-light mb-3">Cost vs. Volume</h3>
         <BreakevenChart billableGbPerDay={analyticsGbPerDay} dataLakeGbPerDay={dataLakeGbPerDay} />
       </div>
+      )}
 
-      {/* Footer note */}
+      {!isocOnly && (
       <div className="px-6 pb-5 text-xs text-light/60 space-y-1">
         <p>
           * The 50 GB/day tier is a public preview promotion. New sign-ups close on{' '}
@@ -148,6 +149,7 @@ export function TierComparison({
           Overage above a committed tier is billed at the same discounted tier rate.
         </p>
       </div>
+      )}
     </div>
   )
 }

@@ -158,6 +158,28 @@ describe('buildEstimateCsv', () => {
     expect(csv).not.toContain(',99.00')
   })
 
+  it('writes both totals when comparing, and prices the ISOC rows on the ISOC meters', () => {
+    const isoc = computeIsocMonthly(summary.rows, STATIC_PRICING_BUNDLE)
+    const csv = buildEstimateCsv({
+      ...base,
+      analyticsBilling: 'compare',
+      pricing: STATIC_PRICING_BUNDLE,
+      defenderIsocRateUsd: STATIC_PRICING_BUNDLE.defenderIsocRateUsd,
+      classicMonthlyUsd: 70,
+      isocMonthlyUsd: isoc.totalExComputeUsd,
+    })
+    expect(csv).toContain('Compare classic and ISOC')
+    expect(csv).toContain('Classic best option,70.00')
+    expect(csv).toContain(`Defender ISOC,${isoc.totalExComputeUsd.toFixed(2)}`)
+    const section = csv.split('Defender ISOC rows\r\n')[1]?.split('\r\n\r\n')[0] ?? ''
+    let sum = 0
+    for (const line of section.split('\r\n').slice(1)) {
+      const parts = line.split(',')
+      if (parts.length === 8) sum += Number(parts[4]) + Number(parts[7])
+    }
+    expect(sum).toBeCloseTo(isoc.totalExComputeUsd, 2)
+  })
+
   it('still names Defender ISOC when the rate was not supplied', () => {
     const csv = buildEstimateCsv({ ...base, analyticsBilling: 'defender-isoc' })
     expect(csv).toContain('Defender ISOC (additional data only)')

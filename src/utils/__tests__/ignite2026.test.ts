@@ -112,6 +112,8 @@ describe('Defender ISOC paid volume', () => {
     expect(coerceAnalyticsBilling('defender-isoc', 'e7')).toBe('defender-isoc')
     expect(coerceAnalyticsBilling('defender-isoc', 'e5-security')).toBe('classic')
     expect(coerceAnalyticsBilling('defender-isoc', 'e3')).toBe('classic')
+    expect(coerceAnalyticsBilling('compare', 'e5')).toBe('compare')
+    expect(coerceAnalyticsBilling('compare', 'e3')).toBe('classic')
     expect(clampLicensedSeats(800, 500)).toBe(500)
     expect(clampLicensedSeats(-3, 500)).toBe(0)
     expect(clampLicensedSeats(null, 500)).toBeNull()

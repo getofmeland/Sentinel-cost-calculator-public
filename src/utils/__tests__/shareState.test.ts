@@ -51,6 +51,7 @@ const fullState: ShareableState = {
   },
   analyticsBilling: 'classic',
   licensedSeats: null,
+  p2Servers: null,
 }
 
 describe('share state round-trip', () => {
@@ -93,6 +94,9 @@ describe('share state round-trip', () => {
     expect(decodeShareState(encoded)?.analyticsBilling).toBe('defender-isoc')
     expect(decodeShareState(`v=${SHARE_SCHEMA_VERSION}&l=e7&ab=defender-isoc`)!.analyticsBilling).toBe('defender-isoc')
     expect(decodeShareState(`v=${SHARE_SCHEMA_VERSION}&l=e3&ab=defender-isoc`)!.analyticsBilling).toBe('classic')
+    expect(decodeShareState(`v=${SHARE_SCHEMA_VERSION}&l=e5`)!.analyticsBilling).toBe('compare')
+    expect(decodeShareState(`v=${SHARE_SCHEMA_VERSION}&l=e5&ab=classic`)!.analyticsBilling).toBe('classic')
+    expect(decodeShareState(`v=${SHARE_SCHEMA_VERSION}&l=e3&ab=compare`)!.analyticsBilling).toBe('classic')
     expect(decodeShareState(`v=${SHARE_SCHEMA_VERSION}&l=e5-security&ab=defender-isoc`)!.analyticsBilling).toBe('classic')
     expect(decodeShareState(`v=${SHARE_SCHEMA_VERSION}&ab=free-money`)!.analyticsBilling).toBe('classic')
   })

@@ -12,7 +12,10 @@ import {
   SECURITY_COPILOT_SCUS_PER_THOUSAND_LICENCES,
   SECURITY_COPILOT_MONTHLY_CAP_SCUS,
   includedSecurityCopilotScus,
+  ISOC_ELIGIBLE_LICENCES_LABEL,
+  isocBillingAllowed,
 } from '../data/licenceBenefits'
+import type { AnalyticsBillingMode } from '../data/pricing'
 import { computeLicenceBenefits } from '../utils/licenceBenefits'
 import { SourceEstimateRow } from '../utils/ingestion'
 import { fmtCurrency } from '../utils/currency'
@@ -35,6 +38,11 @@ interface Props {
   totalEnrolledServers: number
   windowsServerGbPerDay: number
   linuxServerGbPerDay: number
+  analyticsBilling: AnalyticsBillingMode
+  onAnalyticsBillingChange: (mode: AnalyticsBillingMode) => void
+  /** Null uses the server counts from the ingestion tab */
+  p2ServerOverride: number | null
+  onP2ServerOverrideChange: (n: number | null) => void
 }
 
 function formatScus(n: number): string {
@@ -119,6 +127,10 @@ export function LicenceBenefits({
   totalEnrolledServers,
   windowsServerGbPerDay,
   linuxServerGbPerDay,
+  analyticsBilling,
+  onAnalyticsBillingChange,
+  p2ServerOverride,
+  onP2ServerOverrideChange,
 }: Props) {
   const { pricing, fxRate, eurRate, displayCurrency } = usePricing()
   const [alwaysFreeExpanded, setAlwaysFreeExpanded] = useState(false)
@@ -161,6 +173,38 @@ export function LicenceBenefits({
         <p className="text-sm text-light/50 mt-0.5">
           These benefits reduce your Sentinel bill — all data is still ingested and available for detection.
         </p>
+      </div>
+
+      <div className="px-6 py-4 border-b border-white/10">
+        {isocBillingAllowed(licence) ? (
+          <fieldset>
+            <legend className="text-[11px] font-semibold text-light/60 uppercase tracking-widest">
+              Billing model
+            </legend>
+            <div className="mt-3 flex flex-col gap-2">
+              {([
+                ['compare', 'Compare classic and ISOC'],
+                ['classic', 'Classic only'],
+                ['defender-isoc', 'ISOC only'],
+              ] as const).map(([mode, label]) => (
+                <label key={mode} className="flex items-center gap-2 text-sm text-light cursor-pointer">
+                  <input
+                    type="radio"
+                    name="billing-model"
+                    className="accent-primary"
+                    checked={analyticsBilling === mode}
+                    onChange={() => onAnalyticsBillingChange(mode)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ) : (
+          <p className="text-sm text-light/80">
+            Defender ISOC needs {ISOC_ELIGIBLE_LICENCES_LABEL}.
+          </p>
+        )}
       </div>
 
       {/* Licence selector */}
@@ -386,6 +430,30 @@ export function LicenceBenefits({
                   Each enrolled server includes {DEFENDER_SERVERS_FREE_GB_PER_SERVER_PER_DAY * 1000} MB/day billing credit for
                   Windows Security Events (Linux Syslog is not eligible).
                 </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <label htmlFor="p2-servers" className="text-xs text-light/80">P2 servers</label>
+                  <input
+                    id="p2-servers"
+                    type="number"
+                    min={0}
+                    value={p2ServerOverride ?? ''}
+                    placeholder={String(totalEnrolledServers)}
+                    onChange={e => {
+                      const v = e.target.value.trim()
+                      if (v === '') {
+                        onP2ServerOverrideChange(null)
+                        return
+                      }
+                      const n = Math.max(0, Math.trunc(Number(v) || 0))
+                      onP2ServerOverrideChange(n)
+                      if (n > 0 && !defenderEnabled) onDefenderEnabledChange(true)
+                    }}
+                    className="w-28 px-2 py-1 text-sm rounded-md bg-surface border border-white/15 text-light font-mono focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                  <span className="text-[11px] text-light/60">
+                    Leave blank to use the server counts on the Ingestion tab.
+                  </span>
+                </div>
               </div>
               <button
                 type="button"

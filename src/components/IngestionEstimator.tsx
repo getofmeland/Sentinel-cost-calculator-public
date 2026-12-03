@@ -111,20 +111,23 @@ export function IngestionEstimator({ onPresetChange }: Props) {
   const [analyticsBilling, setAnalyticsBilling] = useState<AnalyticsBillingMode>(
     coerceAnalyticsBilling(restored?.analyticsBilling ?? 'classic', restored?.licence ?? 'none'),
   )
-  // Drop ISOC when the licence cannot opt in, and restore it if they return to
-  // E5 or E7 in this session. A shared link with an ineligible licence starts classic.
-  const [isocHeldForEligibleLicence, setIsocHeldForEligibleLicence] = useState(
-    (restored?.analyticsBilling ?? 'classic') === 'defender-isoc' && !isocBillingAllowed(restored?.licence ?? 'none'),
+  const [p2Servers, setP2Servers] = useState<number | null>(restored?.p2Servers ?? null)
+  // Drop compare and ISOC when the licence cannot opt in, and restore that
+  // choice if they return to an eligible licence in this session.
+  const [heldBilling, setHeldBilling] = useState<AnalyticsBillingMode | null>(
+    restored && !isocBillingAllowed(restored.licence ?? 'none') && restored.analyticsBilling !== 'classic'
+      ? restored.analyticsBilling
+      : null,
   )
   const eligibleForIsoc = isocBillingAllowed(licence)
-  if (!eligibleForIsoc && analyticsBilling === 'defender-isoc') {
-    if (!isocHeldForEligibleLicence) setIsocHeldForEligibleLicence(true)
+  if (!eligibleForIsoc && analyticsBilling !== 'classic') {
+    if (heldBilling !== analyticsBilling) setHeldBilling(analyticsBilling)
     setAnalyticsBilling('classic')
-  } else if (eligibleForIsoc && isocHeldForEligibleLicence && analyticsBilling === 'classic') {
-    setIsocHeldForEligibleLicence(false)
-    setAnalyticsBilling('defender-isoc')
+  } else if (eligibleForIsoc && heldBilling && analyticsBilling === 'classic') {
+    setAnalyticsBilling(heldBilling)
+    setHeldBilling(null)
   }
-  const billing = !eligibleForIsoc && analyticsBilling === 'defender-isoc' ? 'classic' : analyticsBilling
+  const billing: AnalyticsBillingMode = !eligibleForIsoc ? 'classic' : analyticsBilling
 
   // Region and currency live in PricingContext, so push the restored values up
   // once rather than duplicating that state here.
@@ -159,12 +162,13 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     compute: computeConfig,
     analyticsBilling: billing,
     licensedSeats: clampLicensedSeats(licensedSeats, userCount),
+    p2Servers,
   }), [
     userCount, selectedIds, globalSize, activePresetId, mifidExtended,
     licence, defenderEnabled, region, displayCurrency,
     serverCounts, serverLevels, deviceCounts, logTiers, retention,
     selectedVariants, manualGbValues, sourceSizeOverrides,
-    computeConfig, billing, licensedSeats,
+    computeConfig, billing, licensedSeats, p2Servers,
   ])
 
   // Autosave, debounced so dragging the user slider does not thrash storage.
@@ -207,7 +211,8 @@ export function IngestionEstimator({ onPresetChange }: Props) {
   )
 
   // Total enrolled servers (Windows + Linux) for P2 allowance calculation
-  const totalEnrolledServers = SERVER_WORKLOADS.reduce((s, w) => s + (serverCounts[w.id] ?? 0), 0)
+  const workloadServers = SERVER_WORKLOADS.reduce((s, w) => s + (serverCounts[w.id] ?? 0), 0)
+  const totalEnrolledServers = p2Servers ?? workloadServers
 
   // GB/day breakdown for LicenceBenefits display
   const windowsServerGbPerDay = serverRows
@@ -286,6 +291,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     enrolledServers: totalEnrolledServers,
   })
   const isocMonthly = Math.max(0, isocLines.totalExComputeUsd + computeMonthly)
+  const isocWithP2Monthly = Math.max(0, isocLines.totalExComputeUsd - isocLines.p2UnconfirmedSavingUsd + computeMonthly)
   const optimisedMonthly = billing === 'defender-isoc' ? isocMonthly : classicOptimisedMonthly
 
   // ── Handlers ───────────────────────────────────────────────────────────
@@ -416,6 +422,14 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     setManualGbValues(prev => ({ ...prev, [id]: value }))
   }
 
+  function handleLicenceChange(next: M365Licence) {
+    if (isocBillingAllowed(next) && !isocBillingAllowed(licence)) {
+      setHeldBilling(null)
+      setAnalyticsBilling('compare')
+    }
+    setLicence(next)
+  }
+
   const isEmpty = summary.rows.length === 0
 
   function handleExportCsv() {
@@ -426,6 +440,8 @@ export function IngestionEstimator({ onPresetChange }: Props) {
       paygMonthlyUsd: paygMonthly,
       withSavingsMonthlyUsd: withSavingsMonthly,
       optimisedMonthlyUsd: optimisedMonthly,
+      classicMonthlyUsd: classicOptimisedMonthly,
+      isocMonthlyUsd: isocMonthly,
       recommendedTierLabel: recommendedOption?.label ?? 'Pay-as-you-go',
       analyticsBilling: billing,
       defenderIsocRateUsd: pricing.defenderIsocRateUsd,
@@ -732,28 +748,33 @@ export function IngestionEstimator({ onPresetChange }: Props) {
           onLicensedSeatsChange={setLicensedSeats}
           totalUsers={userCount}
           licence={licence}
-          onLicenceChange={setLicence}
+          onLicenceChange={handleLicenceChange}
           defenderEnabled={defenderEnabled}
           onDefenderEnabledChange={setDefenderEnabled}
           totalEnrolledServers={totalEnrolledServers}
           windowsServerGbPerDay={windowsServerGbPerDay}
           linuxServerGbPerDay={linuxServerGbPerDay}
+          analyticsBilling={billing}
+          onAnalyticsBillingChange={setAnalyticsBilling}
+          p2ServerOverride={p2Servers}
+          onP2ServerOverrideChange={setP2Servers}
         />
         <ComputeCostPanel config={computeConfig} onChange={setComputeConfig} />
-        {isocHeldForEligibleLicence && !eligibleForIsoc && (
+        {heldBilling && !eligibleForIsoc && (
           <p className="text-sm text-light/80 rounded-lg border border-white/15 bg-surface px-4 py-3">
             Defender ISOC needs {ISOC_ELIGIBLE_LICENCES_LABEL}, so this estimate is using classic Sentinel billing.
-            Choose one of those licences again in this session to turn Defender ISOC back on.
+            Choose one of those licences again in this session to restore the comparison.
           </p>
         )}
         <TierComparison
           analyticsGbPerDay={licenceBenefits.billableAnalyticsGbPerDay}
-          isocPaidGbPerDay={isocLines.paidGbPerDay}
-          isocIncludedGbPerDay={isocLines.includedGbPerDay}
-          classicAnalyticsMonthlyUsd={analyticsCommitmentMonthly}
+          classicMonthlyUsd={classicOptimisedMonthly}
+          classicTierLabel={recommendedOption?.label ?? 'Pay-as-you-go'}
+          isocMonthlyUsd={isocMonthly}
+          isocWithP2MonthlyUsd={isocWithP2Monthly}
+          isoc={isocLines}
           dataLakeGbPerDay={summary.dataLakeGbPerDay}
           analyticsBilling={billing}
-          onAnalyticsBillingChange={setAnalyticsBilling}
           licence={licence}
         />
       </div>
@@ -780,6 +801,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
         paygMonthly={paygMonthly}
         withSavingsMonthly={withSavingsMonthly}
         optimisedMonthly={optimisedMonthly}
+        compareTotals={billing === 'compare' ? { classic: classicOptimisedMonthly, isoc: isocMonthly } : null}
         isEmpty={isEmpty}
         scenarioLabel={billing === 'defender-isoc' ? 'Defender ISOC' : 'Best case'}
       />

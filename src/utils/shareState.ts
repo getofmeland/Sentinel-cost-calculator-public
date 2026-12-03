@@ -63,8 +63,13 @@ export interface ShareableState {
   manualGbValues: Record<string, number>
   sizeOverrides: Record<string, TshirtSize>
   compute: ComputeConfig
-  /** Classic Sentinel billing unless the link explicitly selects Defender ISOC. */
+  /**
+   * Classic unless the link says otherwise. An eligible licence with no
+   * explicit choice opens on the comparison.
+   */
   analyticsBilling: AnalyticsBillingMode
+  /** Null uses the server-workload count. A number is the stated P2 enrolment. */
+  p2Servers: number | null
   /** Null means every user is treated as licensed. A number is the stated seat count. */
   licensedSeats: number | null
 }
@@ -90,6 +95,7 @@ export const DEFAULT_SHARE_STATE: ShareableState = {
   compute: DEFAULT_COMPUTE_CONFIG,
   analyticsBilling: 'classic',
   licensedSeats: null,
+  p2Servers: null,
 }
 
 // ─── Known-value sets, used to reject anything a URL invents ──────────────────
@@ -104,7 +110,7 @@ const REGIONS = new Set(AZURE_REGION_GROUPS.flatMap(g => g.regions.map(r => r.ar
 const TIERS = new Set<LogTierKey>(['analytics', 'data-lake'])
 const STRATEGIES = new Set<RetentionStrategy>(['analytics-extended', 'data-lake-mirror'])
 const CURRENCIES = new Set<CurrencyCode>(['GBP', 'USD', 'EUR'])
-const BILLING_MODES = new Set<AnalyticsBillingMode>(['classic', 'defender-isoc'])
+const BILLING_MODES = new Set<AnalyticsBillingMode>(['compare', 'classic', 'defender-isoc'])
 
 /** A stated seat count cannot exceed the estimate's user count, or go below zero. */
 export function clampLicensedSeats(seats: number | null, userCount: number): number | null {
@@ -113,12 +119,12 @@ export function clampLicensedSeats(seats: number | null, userCount: number): num
   return Math.min(users, Math.max(0, Math.trunc(seats)))
 }
 
-/** Defender ISOC is only kept when the licence can opt in. */
+/** Compare and Defender ISOC are only kept when the licence can opt in. */
 export function coerceAnalyticsBilling(
   mode: AnalyticsBillingMode,
   licence: M365Licence,
 ): AnalyticsBillingMode {
-  if (mode === 'defender-isoc' && !isocBillingAllowed(licence)) return 'classic'
+  if (!isocBillingAllowed(licence) && mode !== 'classic') return 'classic'
   return mode
 }
 
@@ -157,7 +163,11 @@ export function encodeShareState(state: ShareableState): string {
   if (state.defenderEnabled) p.set('df', '1')
   if (state.region !== d.region) p.set('r', state.region)
   if (state.displayCurrency !== d.displayCurrency) p.set('c', state.displayCurrency)
-  if (state.analyticsBilling !== d.analyticsBilling) p.set('ab', state.analyticsBilling)
+  // Eligible licences always record the choice. Classic is the default for
+  // everyone else, so omitting it would reopen an E5 link on the comparison.
+  if (isocBillingAllowed(state.licence)) p.set('ab', state.analyticsBilling)
+  else if (state.analyticsBilling !== d.analyticsBilling) p.set('ab', state.analyticsBilling)
+  if (state.p2Servers !== null) p.set('ps', String(state.p2Servers))
   if (state.licensedSeats !== null) p.set('ls', String(state.licensedSeats))
 
   const maps: Array<[string, Record<string, string | number>]> = [
@@ -270,6 +280,12 @@ export function decodeShareState(search: string): ShareableState | null {
     state.analyticsBilling = billing as AnalyticsBillingMode
   }
 
+  const p2 = p.get('ps')
+  if (p2 !== null) {
+    const n = clampInt(p2, 0, 100000)
+    if (n !== null) state.p2Servers = n
+  }
+
   const seats = p.get('ls')
   if (seats !== null) {
     const n = clampInt(seats, 0, 100000)
@@ -277,6 +293,8 @@ export function decodeShareState(search: string): ShareableState | null {
   }
 
   state.analyticsBilling = coerceAnalyticsBilling(state.analyticsBilling, state.licence)
+  // An eligible licence that does not name a choice opens on the comparison.
+  if (!billing && isocBillingAllowed(state.licence)) state.analyticsBilling = 'compare'
 
   for (const [id, raw] of decodeMap(p.get('sc'))) {
     if (!WORKLOAD_IDS.has(id)) continue

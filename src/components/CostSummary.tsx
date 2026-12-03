@@ -197,7 +197,7 @@ export function CostSummary({
                   onAnalyticsBillingChange('defender-isoc')
                   return
                 }
-                onAnalyticsBillingChange('classic')
+                if (analyticsBilling !== 'compare') onAnalyticsBillingChange('classic')
                 setChosenTierLabel(e.target.value)
               }}
               className="text-sm border border-white/15 rounded-md px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent bg-surface text-light"

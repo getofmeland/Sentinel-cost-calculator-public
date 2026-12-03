@@ -132,8 +132,11 @@ export const ISOC_DEFENDER_EXTENDED_RETENTION_MIN_DAYS = 180
 /** Retention included with ISOC for listed Defender data and for additional data. */
 export const ISOC_INCLUDED_RETENTION_DAYS = 90
 
-/** How the Analytics-plan gigabytes in an estimate are billed. */
-export type AnalyticsBillingMode = 'classic' | 'defender-isoc'
+/**
+ * How an estimate is priced. Compare is the default once the licence can use
+ * Defender ISOC. Classic only and ISOC only hide the other column.
+ */
+export type AnalyticsBillingMode = 'compare' | 'classic' | 'defender-isoc'
 
 // ─── Commitment Tiers ────────────────────────────────────────────────────────
 

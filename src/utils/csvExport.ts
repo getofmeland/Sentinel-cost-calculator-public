@@ -40,6 +40,10 @@ export interface CsvExportOptions {
   paygMonthlyUsd: number
   withSavingsMonthlyUsd: number
   optimisedMonthlyUsd: number
+  /** Classic best-option total, written beside the ISOC total when comparing */
+  classicMonthlyUsd?: number
+  /** ISOC total, written beside the classic total when comparing */
+  isocMonthlyUsd?: number
   recommendedTierLabel: string
   /** Which Analytics bill the headline scenario uses. Defaults to classic Sentinel. */
   analyticsBilling?: AnalyticsBillingMode
@@ -92,6 +96,7 @@ export function isocCsvRowCosts(
 export function buildEstimateCsv(o: CsvExportOptions): string {
   const money = (usd: number) => (usd * o.fxRate).toFixed(2)
   const isocSelected = o.analyticsBilling === 'defender-isoc'
+  const comparing = o.analyticsBilling === 'compare'
   const isocRate = o.defenderIsocRateUsd ?? o.pricing?.defenderIsocRateUsd
   const isocRates = o.pricing?.isoc ?? STATIC_ISOC_RATES
 
@@ -101,7 +106,7 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
     ['Azure region', o.region],
     ['Currency', o.currency],
     ['USD conversion rate', o.fxRate],
-    ['Analytics billing', isocSelected ? 'Defender ISOC' : 'Sentinel pay-as-you-go and commitment tiers'],
+    ['Analytics billing', comparing ? 'Compare classic and ISOC' : isocSelected ? 'Defender ISOC' : 'Sentinel pay-as-you-go and commitment tiers'],
     ['Licensed seats', o.licensedSeats == null ? 'Assumed equal to user count' : o.licensedSeats],
     ['Note', 'Planning estimate based on public Azure list pricing. Not a quote.'],
     [],
@@ -148,6 +153,29 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
     )
   }
 
+  if (comparing && isocRate !== undefined) {
+    rows.push(
+      [],
+      ['Defender ISOC rows'],
+      ['Source', 'Tier', 'GB/day', 'Billable', `Ingestion/month (${o.currency})`, 'Analytics days', 'Total days', `Retention/month (${o.currency})`],
+    )
+    for (const row of o.summary.rows) {
+      const included = row.logTier === 'analytics' && !row.source.isFree
+        && ISOC_INCLUDED_ANALYTICS_SOURCE_IDS.has(row.source.id)
+      const isocCosts = isocCsvRowCosts(row, isocRate, isocRates)
+      rows.push([
+        row.source.label,
+        row.logTier === 'data-lake' ? 'Data Lake' : 'Analytics',
+        row.gbPerDay.toFixed(2),
+        row.source.isFree ? 'No (free)' : included ? 'Included with ISOC' : 'Yes',
+        money(isocCosts.ingestionUsd),
+        row.retention.analyticsDays,
+        row.retention.totalDays,
+        money(isocCosts.retentionUsd),
+      ])
+    }
+  }
+
   rows.push(
     [],
     ['Totals'],
@@ -159,10 +187,15 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
     ['Scenario', `Monthly (${o.currency})`],
     ['Pay-as-you-go baseline', money(o.paygMonthlyUsd)],
     ['With licence benefits', money(o.withSavingsMonthlyUsd)],
-    isocSelected
-      ? ['Defender ISOC (additional data only)', money(o.optimisedMonthlyUsd)]
-      : [`Commitment tier (${o.recommendedTierLabel})`, money(o.optimisedMonthlyUsd)],
+    comparing
+      ? ['Classic best option', money(o.classicMonthlyUsd ?? o.optimisedMonthlyUsd)]
+      : isocSelected
+        ? ['Defender ISOC (additional data only)', money(o.optimisedMonthlyUsd)]
+        : [`Commitment tier (${o.recommendedTierLabel})`, money(o.optimisedMonthlyUsd)],
   )
+  if (comparing) {
+    rows.push(['Defender ISOC', money(o.isocMonthlyUsd ?? 0)])
+  }
   if (isocSelected) {
     rows.push(['Note', isocRate === undefined
       ? 'Defender ISOC was selected but no ISOC rate was supplied. Listed Defender for Endpoint, Identity and Office 365 rows are still zero. Entra ID and other Analytics rows stay on classic rates. The scenario total is the ISOC total, not a commitment tier.'
