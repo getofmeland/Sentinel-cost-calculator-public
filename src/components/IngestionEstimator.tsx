@@ -38,6 +38,8 @@ import {
 } from '../utils/shareState'
 import { buildEstimateCsv, downloadCsv } from '../utils/csvExport'
 import { ComputeCostPanel } from './ComputeCostPanel'
+import { LakeUsagePanel } from './LakeUsagePanel'
+import { EMPTY_LAKE_USAGE, lakeUsageMonthlyUsd, type LakeUsageInput } from '../utils/lakeUsage'
 import { computeComputeCosts, DEFAULT_COMPUTE_CONFIG, type ComputeConfig } from '../utils/compute'
 
 type TabId = 'ingestion' | 'placement' | 'optimisation' | 'summary'
@@ -108,6 +110,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
   const [computeConfig, setComputeConfig] = useState<ComputeConfig>(
     restored?.compute ?? DEFAULT_COMPUTE_CONFIG,
   )
+  const [lakeUsage, setLakeUsage] = useState<LakeUsageInput>(EMPTY_LAKE_USAGE)
   const [analyticsBilling, setAnalyticsBilling] = useState<AnalyticsBillingMode>(
     coerceAnalyticsBilling(restored?.analyticsBilling ?? 'classic', restored?.licence ?? 'none'),
   )
@@ -263,10 +266,12 @@ export function IngestionEstimator({ onPresetChange }: Props) {
   // so it is added identically to every scenario rather than being discounted.
   const computeCosts = computeComputeCosts(computeConfig, pricing)
   const computeMonthly = computeCosts.totalMonthlyUsd
+  const classicLakeMonthly = lakeUsageMonthlyUsd(lakeUsage, pricing, false).totalUsd
+  const isocLakeMonthly = lakeUsageMonthlyUsd(lakeUsage, pricing, true).totalUsd
 
   // ── Sticky bar values ──────────────────────────────────────────────────
   const paygMonthly =
-    summary.totalDailyCostUsd * DAYS_PER_MONTH + summary.retentionMonthlyCostUsd + computeMonthly
+    summary.totalDailyCostUsd * DAYS_PER_MONTH + summary.retentionMonthlyCostUsd + computeMonthly + classicLakeMonthly
   const totalSavings = licenceBenefits.totalSavedMonthlyUsd
   const withSavingsMonthly = Math.max(0, paygMonthly - totalSavings)
   const recommendedOption = commitmentOptions.find(o => o.isRecommended && !o.isPayg)
@@ -284,7 +289,8 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     analyticsCommitmentMonthly
       + summary.dataLakeDailyCostUsd * DAYS_PER_MONTH
       + summary.retentionMonthlyCostUsd
-      + computeMonthly,
+      + computeMonthly
+      + classicLakeMonthly,
   )
   // ISOC bills additional data only. Listed native Defender sources are
   // included in the benefit and are not on the paid meter. Retention and lake
@@ -295,8 +301,8 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     enabled: defenderEnabled,
     enrolledServers: totalEnrolledServers,
   })
-  const isocMonthly = Math.max(0, isocLines.totalExComputeUsd + computeMonthly)
-  const isocWithP2Monthly = Math.max(0, isocLines.totalExComputeUsd - isocLines.p2UnconfirmedSavingUsd + computeMonthly)
+  const isocMonthly = Math.max(0, isocLines.totalExComputeUsd + computeMonthly + isocLakeMonthly)
+  const isocWithP2Monthly = Math.max(0, isocLines.totalExComputeUsd - isocLines.p2UnconfirmedSavingUsd + computeMonthly + isocLakeMonthly)
   const optimisedMonthly = billing === 'defender-isoc' ? isocMonthly : classicOptimisedMonthly
 
   // ── Handlers ───────────────────────────────────────────────────────────
@@ -766,6 +772,11 @@ export function IngestionEstimator({ onPresetChange }: Props) {
           valuationRateUsd={recommendedAnalyticsRateUsd}
         />
         <ComputeCostPanel config={computeConfig} onChange={setComputeConfig} />
+        <LakeUsagePanel
+          value={lakeUsage}
+          onChange={setLakeUsage}
+          isocBilling={billing === 'defender-isoc'}
+        />
         {heldBilling && !eligibleForIsoc && (
           <p className="text-sm text-light/80 rounded-lg border border-white/15 bg-surface px-4 py-3">
             Defender ISOC needs {ISOC_ELIGIBLE_LICENCES_LABEL}, so this estimate is using classic Sentinel billing.

@@ -115,6 +115,18 @@ export interface IsocRates {
   dataLakeQueryUsdPerGb: number
 }
 
+/**
+ * Microsoft Defender ISOC "Data export Data Exported", UK South, $0.12 per GB.
+ * Read from the Retail Prices API on 3 December 2026.
+ */
+export const ISOC_DATA_EXPORT_USD_PER_GB = 0.12
+
+/**
+ * Microsoft Defender ISOC "Data Restored (GB/Day)", UK South, $0.12 per GB-day.
+ * Read from the Retail Prices API on 3 December 2026.
+ */
+export const ISOC_DATA_RESTORE_USD_PER_GB_DAY = 0.12
+
 export const STATIC_ISOC_RATES: IsocRates = {
   defenderExtendedRetentionUsdPerGb: 1.44,
   analyticsRetentionUsdPerGbMonth: 0.12,
