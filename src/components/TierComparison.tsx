@@ -138,6 +138,16 @@ export function TierComparison({
       {!isocOnly && (
       <div className="px-6 pb-5 text-xs text-light/60 space-y-1">
         <p>
+          Commitment tiers are billed every day, so a quiet day still pays the full commitment.
+          This estimate uses average volume.
+        </p>
+        {options.some(o => o.isRecommended && !o.isPayg && o.tier?.gbPerDay === 50) && (
+          <p>
+            The 50 GB tier is recommended. New sign-ups close on {formatUkDate(BILLING_RULES.promoTierSignupDeadline)}.
+            A quote issued in December will not hold if the customer signs up in January.
+          </p>
+        )}
+        <p>
           * The 50 GB/day tier is a public preview promotion. New sign-ups close on{' '}
           {formatUkDate(BILLING_RULES.promoTierSignupDeadline)}. It is not available to new sign-ups after that
           date, and it stays listed for customers who already hold it. Those customers keep the promotional

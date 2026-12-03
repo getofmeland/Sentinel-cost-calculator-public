@@ -229,6 +229,9 @@ export function summariseIngestion(
       const dailyCostUsd = source.isFree ? 0 : round2(gbPerDay * logTierRate)
 
       const selectedRetention = resolveRetention(retention[source.id], logTier)
+      // Free sources carry no retention charge. Microsoft's pages disagree on
+      // whether AzureActivity retention beyond 90 days is billed. Left at zero
+      // until that is confirmed, rather than guessing a charge.
       const cost = source.isFree
         ? { totalUsd: 0, analyticsUsd: 0, lakeUsd: 0 }
         : retentionCostBreakdown(gbPerDay, selectedRetention, logTier, pricing)
