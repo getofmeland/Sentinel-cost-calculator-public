@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest'
 
 import { getTierDefinition, defaultSelectedRetentionDays } from '../../data/logTiers'
 import { summariseIngestion, retentionCostUsd } from '../ingestion'
+import { retentionFromLegacy } from '../retention'
 import {
   BILLING_RULES,
   DATA_LAKE_COMPRESSION_RATIO,
@@ -48,15 +49,16 @@ describe('data lake retention after general availability', () => {
 
   it('bills a 30-day lake retention for the whole period, on compressed volume', () => {
     const gbPerDay = 6
-    const cost = retentionCostUsd(gbPerDay, 30, 'data-lake', 'data-lake-mirror', STATIC_PRICING_BUNDLE)
+    const cost = retentionCostUsd(gbPerDay, { analyticsDays: 0, totalDays: 30 }, 'data-lake', STATIC_PRICING_BUNDLE)
     const expected = (gbPerDay / DATA_LAKE_COMPRESSION_RATIO) * 30 * DATA_LAKE_RETENTION_RATE_USD_PER_GB_PER_MONTH
     expect(cost).toBeCloseTo(expected, 2)
     expect(cost).toBeGreaterThan(0)
   })
 
   it('still leaves Analytics data inside 90 days uncharged', () => {
-    expect(retentionCostUsd(6, 90, 'analytics', 'data-lake-mirror', STATIC_PRICING_BUNDLE)).toBe(0)
-    expect(retentionCostUsd(6, 90, 'analytics', 'analytics-extended', STATIC_PRICING_BUNDLE)).toBe(0)
+    // Both old strategies at 90 days are inside the free window, so both cost nothing.
+    expect(retentionCostUsd(6, retentionFromLegacy(90, 'analytics', 'data-lake-mirror'), 'analytics', STATIC_PRICING_BUNDLE)).toBe(0)
+    expect(retentionCostUsd(6, retentionFromLegacy(90, 'analytics', 'analytics-extended'), 'analytics', STATIC_PRICING_BUNDLE)).toBe(0)
   })
 
   it('defaults an unset lake retention to the shortest selectable period', () => {
@@ -74,7 +76,7 @@ describe('data lake retention after general availability', () => {
     )
     const row = summary.rows.find(r => r.source.id === 'dns')!
     expect(row.gbPerDay).toBeGreaterThan(0)
-    expect(row.retentionDays).toBe(30)
+    expect(row.retention).toEqual({ analyticsDays: 0, totalDays: 30 })
     expect(row.retentionMonthlyCostUsd).toBeGreaterThan(0)
     expect(summary.dataLakeNativeRetentionMonthlyCostUsd).toBeGreaterThan(0)
   })
@@ -170,10 +172,11 @@ describe('Microsoft 365 data grant families', () => {
     source: entra,
     gbPerDay: 10,
     logTier: 'analytics',
-    retentionStrategy: 'data-lake-mirror',
+    retention: { analyticsDays: 90, totalDays: 90 },
     dailyCostUsd: 0,
-    retentionDays: 90,
     retentionMonthlyCostUsd: 0,
+    analyticsRetentionUsd: 0,
+    lakeRetentionUsd: 0,
   }]
 
   it('gives E7, A5, F5 and G5 the same grant as E5', () => {

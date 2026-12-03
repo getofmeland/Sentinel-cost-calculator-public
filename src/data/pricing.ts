@@ -338,6 +338,26 @@ export const RETENTION_STRATEGIES = {
 /** Mirror retention options — starts at 90 (Analytics free window); excludes 30d (native Data Lake only) */
 export const DATA_LAKE_MIRROR_RETENTION_OPTIONS = [90, 180, 365, 730, 1095, 1825, 2555, 3650, 4380]
 
+/**
+ * Interactive Analytics retention and the total period, per source.
+ * analyticsDays is 0 for a Data Lake tier table. totalDays is always at least
+ * analyticsDays: the gap between them is a lake tail, storage only.
+ */
+export interface RetentionSetting {
+  analyticsDays: number
+  totalDays: number
+}
+
+/**
+ * Analytics retention the selector offers. 730 days is the interactive maximum.
+ * The same four periods are what ISOC offers for included Defender data: 90 is
+ * free, and anything from 90 to 180 is billed as 180, so there is no step
+ * between 90 and 180.
+ * https://learn.microsoft.com/en-us/azure/sentinel/manage-table-tiers-retention-isoc#retention-pricing
+ */
+export const ANALYTICS_RETENTION_OPTIONS = [90, 180, 365, 730] as const
+export const ISOC_DEFENDER_ANALYTICS_RETENTION_OPTIONS = [90, 180, 365, 730] as const
+
 // ─── Log Sources ─────────────────────────────────────────────────────────────
 
 export type LogSourceGroup =

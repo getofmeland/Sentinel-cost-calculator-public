@@ -1,14 +1,15 @@
 import { useState, useEffect, useMemo } from 'react'
-import { LOG_SOURCES, DAYS_PER_MONTH, RetentionStrategy, type AnalyticsBillingMode } from '../data/pricing'
+import { LOG_SOURCES, DAYS_PER_MONTH, type AnalyticsBillingMode, type RetentionSetting } from '../data/pricing'
 import { GROUP_LABELS, GROUP_ORDER } from '../data/sourceGroups'
-import { LogTierKey, DEFAULT_LOG_TIER, getTierDefinition, defaultSelectedRetentionDays } from '../data/logTiers'
+import { LogTierKey, DEFAULT_LOG_TIER } from '../data/logTiers'
 import { M365Licence, LICENCES, ISOC_ELIGIBLE_LICENCES_LABEL, isocBillingAllowed } from '../data/licenceBenefits'
 import { summariseIngestion, estimateSourceGbPerDay, scaledDeviceCount } from '../utils/ingestion'
 import { computeLicenceBenefits } from '../utils/licenceBenefits'
 import { computeTierOptions, promoTierSignupOpen } from '../utils/tiers'
 import { computeIsocMonthly } from '../utils/isoc'
 import { getDefaultTier } from '../data/tierPlacement'
-import { CompliancePresetId, getPreset } from '../data/compliancePresets'
+import { CompliancePresetId, getPreset, presetRetentionSetting } from '../data/compliancePresets'
+import { defaultRetentionSetting, resolveRetention } from '../utils/retention'
 import { TshirtSize, TSHIRT_SIZES, DEFAULT_TSHIRT_SIZE, getSizeMultiplier } from '../data/tshirtSizes'
 import { SERVER_WORKLOADS } from '../data/serverWorkloads'
 import { computeServerWorkloadRows } from '../utils/serverWorkloads'
@@ -78,7 +79,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
   const activeSegment = segmentForUserCount(userCount)
   const [deviceCounts, setDeviceCounts] = useState<Record<string, number>>(restored?.deviceCounts ?? {})
   const [logTiers, setLogTiers] = useState<Record<string, LogTierKey>>(restored?.logTiers ?? {})
-  const [retentionDays, setRetentionDays] = useState<Record<string, number>>(restored?.retentionDays ?? {})
+  const [retention, setRetention] = useState<Record<string, RetentionSetting>>(restored?.retention ?? {})
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>(restored?.selectedVariants ?? {})
   const [manualGbValues, setManualGbValues] = useState<Record<string, number>>(restored?.manualGbValues ?? {})
 
@@ -94,14 +95,6 @@ export function IngestionEstimator({ onPresetChange }: Props) {
   // ── Compliance preset state ────────────────────────────────────────────
   const [activePresetId, setActivePresetId] = useState<CompliancePresetId>(restored?.activePresetId ?? 'custom')
   const [mifidExtended, setMifidExtended] = useState(restored?.mifidExtended ?? false)
-
-  // ── Retention strategy state ───────────────────────────────────────────
-  const [globalRetentionStrategy, setGlobalRetentionStrategy] = useState<RetentionStrategy>(
-    restored?.globalRetentionStrategy ?? 'data-lake-mirror',
-  )
-  const [retentionStrategies, setRetentionStrategies] = useState<Record<string, RetentionStrategy>>(
-    restored?.retentionStrategies ?? {},
-  )
 
   // ── Savings state (lifted so CostSummary can access them) ──────────────
   const [licence, setLicence] = useState<M365Licence>(restored?.licence ?? 'none')
@@ -151,7 +144,6 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     globalSize,
     activePresetId,
     mifidExtended,
-    globalRetentionStrategy,
     licence,
     defenderEnabled,
     region,
@@ -160,19 +152,18 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     serverLevels,
     deviceCounts,
     logTiers,
-    retentionDays,
+    retention,
     selectedVariants,
     manualGbValues,
     sizeOverrides: sourceSizeOverrides,
-    retentionStrategies,
     compute: computeConfig,
     analyticsBilling: billing,
     licensedSeats: clampLicensedSeats(licensedSeats, userCount),
   }), [
     userCount, selectedIds, globalSize, activePresetId, mifidExtended,
-    globalRetentionStrategy, licence, defenderEnabled, region, displayCurrency,
-    serverCounts, serverLevels, deviceCounts, logTiers, retentionDays,
-    selectedVariants, manualGbValues, sourceSizeOverrides, retentionStrategies,
+    licence, defenderEnabled, region, displayCurrency,
+    serverCounts, serverLevels, deviceCounts, logTiers, retention,
+    selectedVariants, manualGbValues, sourceSizeOverrides,
     computeConfig, billing, licensedSeats,
   ])
 
@@ -204,14 +195,13 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     serverSizeOverrides,
     globalSize,
     logTiers,
-    retentionDays,
+    retention,
     pricing,
-    retentionStrategies,
   )
 
   const summary = summariseIngestion(
-    selectedIds, userCount, deviceCounts, logTiers, retentionDays,
-    retentionStrategies, selectedVariants, manualGbValues, pricing, fxRate,
+    selectedIds, userCount, deviceCounts, logTiers, retention,
+    selectedVariants, manualGbValues, pricing, fxRate,
     sourceSizeMultipliers,
     serverRows,
   )
@@ -246,14 +236,14 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     promoTierSignupOpen(),
   )
 
-  const hasCustomPerSource = Object.keys(retentionStrategies).length > 0
+  const hasCustomPerSource = Object.keys(retention).length > 0
 
   const analyticsCapWarning =
     activePresetId !== 'custom' &&
     summary.rows.some(
       r => r.logTier === 'analytics' &&
-           r.retentionStrategy === 'analytics-extended' &&
-           r.retentionDays >= 730
+           r.retention.analyticsDays >= 730 &&
+           r.retention.totalDays <= r.retention.analyticsDays
     )
 
   const licenceLabel = LICENCES.find(l => l.id === licence)?.label ?? licence
@@ -357,17 +347,11 @@ export function IngestionEstimator({ onPresetChange }: Props) {
         }
         if (activePresetId !== 'custom') {
           const preset = getPreset(activePresetId)
-          const effectiveDays = (activePresetId === 'fca-mifid2' && mifidExtended) ? 2555 : null
           const tier = defaultTier === 'data-lake' ? 'data-lake' : 'analytics'
-          const overrides = preset.perSourceStrategyOverrides ?? {}
-          const srcOverride = overrides[id]
-          if (srcOverride && srcOverride !== globalRetentionStrategy) {
-            setRetentionStrategies(p => ({ ...p, [id]: srcOverride }))
-          }
-          const srcStrategy = srcOverride ?? preset.analyticsRetentionStrategy
-          const rawDays = effectiveDays ?? (tier === 'data-lake' ? preset.dataLakeRetentionDays : preset.analyticsRetentionDays)
-          const cap = tier === 'data-lake' ? 4380 : (srcStrategy === 'analytics-extended' ? 730 : 4380)
-          setRetentionDays(p => ({ ...p, [id]: Math.min(rawDays, cap) }))
+          setRetention(p => ({
+            ...p,
+            [id]: presetRetentionSetting(preset, tier, id, mifidExtended),
+          }))
         }
       }
       return next
@@ -388,91 +372,40 @@ export function IngestionEstimator({ onPresetChange }: Props) {
 
   function handleLogTierChange(id: string, tier: LogTierKey) {
     setLogTiers(prev => ({ ...prev, [id]: tier }))
-    setRetentionDays(prev => ({ ...prev, [id]: defaultSelectedRetentionDays(tier) }))
+    setRetention(prev => ({ ...prev, [id]: defaultRetentionSetting(tier) }))
   }
 
-  function handleRetentionChange(id: string, days: number) {
-    setRetentionDays(prev => ({ ...prev, [id]: days }))
+  function handleRetentionChange(id: string, setting: RetentionSetting) {
+    setRetention(prev => ({ ...prev, [id]: setting }))
     setActivePresetId('custom')
+  }
+
+  function applyPreset(id: CompliancePresetId, extended: boolean) {
+    if (id === 'custom') return
+    const preset = getPreset(id)
+    setRetention(prev => {
+      const next = { ...prev }
+      for (const sourceId of selectedIds) {
+        const tier = (logTiers[sourceId] as LogTierKey | undefined) ?? 'analytics'
+        next[sourceId] = presetRetentionSetting(preset, tier, sourceId, extended)
+      }
+      return next
+    })
   }
 
   function handlePresetChange(id: CompliancePresetId) {
     setActivePresetId(id)
     onPresetChange?.(id)
     setMifidExtended(false)
-    if (id === 'custom') return
-
-    const preset = getPreset(id)
-    const dataLakeTierDef = getTierDefinition('data-lake')
-
-    setGlobalRetentionStrategy(preset.analyticsRetentionStrategy)
-    const overrides = preset.perSourceStrategyOverrides ?? {}
-    setRetentionStrategies(overrides as Record<string, RetentionStrategy>)
-
-    setRetentionDays(prev => {
-      const next = { ...prev }
-      for (const sourceId of selectedIds) {
-        const tier = (logTiers[sourceId] as LogTierKey | undefined) ?? 'analytics'
-        if (tier === 'data-lake') {
-          next[sourceId] = Math.min(preset.dataLakeRetentionDays, Math.max(...dataLakeTierDef.retentionOptions))
-        } else {
-          const srcStrategy = overrides[sourceId] ?? preset.analyticsRetentionStrategy
-          const cap = srcStrategy === 'analytics-extended' ? 730 : Math.max(...dataLakeTierDef.retentionOptions)
-          next[sourceId] = Math.min(preset.analyticsRetentionDays, cap)
-        }
-      }
-      return next
-    })
+    applyPreset(id, false)
   }
 
   function handleMifidExtensionToggle() {
     setMifidExtended(prev => {
       const extended = !prev
-      const retentionDaysValue = extended ? 2555 : 1825
-      setRetentionDays(prev2 => {
-        const next = { ...prev2 }
-        for (const sourceId of selectedIds) {
-          const tier = (logTiers[sourceId] as LogTierKey | undefined) ?? 'analytics'
-          if (tier === 'data-lake') {
-            next[sourceId] = retentionDaysValue
-          } else {
-            const srcStrategy = retentionStrategies[sourceId] ?? globalRetentionStrategy
-            if (srcStrategy === 'analytics-extended') {
-              next[sourceId] = Math.min(retentionDaysValue, 730)
-            } else {
-              next[sourceId] = retentionDaysValue
-            }
-          }
-        }
-        return next
-      })
+      applyPreset(activePresetId, extended)
       return extended
     })
-  }
-
-  function handleGlobalStrategyChange(strategy: RetentionStrategy) {
-    setGlobalRetentionStrategy(strategy)
-    setRetentionStrategies({})
-    if (strategy === 'analytics-extended') {
-      setRetentionDays(prev => {
-        const next = { ...prev }
-        for (const id of selectedIds) {
-          const tier = (logTiers[id] as LogTierKey | undefined) ?? 'analytics'
-          if (tier === 'analytics' && (next[id] ?? 90) > 730) next[id] = 730
-        }
-        return next
-      })
-    }
-  }
-
-  function handleSourceStrategyChange(id: string, strategy: RetentionStrategy) {
-    setRetentionStrategies(prev => ({ ...prev, [id]: strategy }))
-    if (strategy === 'analytics-extended') {
-      setRetentionDays(prev => {
-        const current = prev[id] ?? 90
-        return current > 730 ? { ...prev, [id]: 730 } : prev
-      })
-    }
   }
 
   function handleVariantChange(id: string, variantId: string) {
@@ -646,14 +579,10 @@ export function IngestionEstimator({ onPresetChange }: Props) {
       {/* Retention strategy panel */}
       <div className="px-6 py-3 border-b border-white/10">
         <RetentionStrategyPanel
-          globalStrategy={globalRetentionStrategy}
-          perSourceStrategies={retentionStrategies}
-          analyticsRows={summary.rows.filter(r => r.logTier === 'analytics')}
-          onGlobalStrategyChange={handleGlobalStrategyChange}
-          onSourceStrategyChange={handleSourceStrategyChange}
+          analyticsRows={summary.rows.filter(r => r.logTier === 'analytics' && !r.source.isFree)}
           onRetentionChange={handleRetentionChange}
-          retentionDays={retentionDays}
           hasCustomPerSource={hasCustomPerSource}
+          analyticsBilling={billing}
         />
       </div>
 
@@ -721,9 +650,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
                   const deviceCount = deviceCounts[source.id] ?? scaledDeviceCount(source, userCount)
                   const variantId = selectedVariants[source.id] ?? source.defaultVariantId
                   const logTier = (logTiers[source.id] as LogTierKey | undefined) ?? DEFAULT_LOG_TIER
-                  const retention = retentionDays[source.id] ?? defaultSelectedRetentionDays(logTier)
-                  const effectiveStrategy: RetentionStrategy =
-                    (retentionStrategies[source.id] as RetentionStrategy | undefined) ?? globalRetentionStrategy
+                  const sourceRetention = resolveRetention(retention[source.id], logTier)
                   const sz = sourceSizeOverrides[source.id] ?? globalSize
                   return (
                     <SourceRow
@@ -733,9 +660,9 @@ export function IngestionEstimator({ onPresetChange }: Props) {
                       gbPerDay={row?.gbPerDay ?? estimateSourceGbPerDay(source, userCount, deviceCount, variantId, manualGbValues[source.id], getSizeMultiplier(sz))}
                       deviceCount={deviceCount}
                       logTier={logTier}
-                      retentionDays={retention}
+                      retention={sourceRetention}
                       retentionMonthlyCostUsd={row?.retentionMonthlyCostUsd ?? 0}
-                      retentionStrategy={effectiveStrategy}
+                      analyticsBilling={billing}
                       selectedVariantId={variantId}
                       manualGbValue={manualGbValues[source.id]}
                       size={sz}

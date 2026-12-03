@@ -1,8 +1,15 @@
-import { LogSource, RetentionStrategy, DATA_LAKE_MIRROR_RETENTION_OPTIONS } from '../data/pricing'
+import { LogSource, ISOC_INCLUDED_ANALYTICS_SOURCE_IDS, type AnalyticsBillingMode, type RetentionSetting } from '../data/pricing'
 import { LogTierKey, getTierDefinition } from '../data/logTiers'
 import { fmtCurrency } from '../utils/currency'
 import { usePricing } from '../contexts/PricingContext'
-import { fmtRetentionOption } from '../utils/retention'
+import {
+  analyticsRetentionOptions,
+  fmtRetentionOption,
+  optionsIncluding,
+  totalRetentionOptions,
+  withAnalyticsDays,
+  withTotalDays,
+} from '../utils/retention'
 import { TshirtSize, TSHIRT_SIZES } from '../data/tshirtSizes'
 import { TableInfoPopover } from './TableInfoPopover'
 
@@ -12,9 +19,9 @@ interface SourceRowProps {
   gbPerDay: number
   deviceCount: number
   logTier: LogTierKey
-  retentionDays: number
+  retention: RetentionSetting
   retentionMonthlyCostUsd: number
-  retentionStrategy: RetentionStrategy
+  analyticsBilling: AnalyticsBillingMode
   selectedVariantId?: string
   manualGbValue?: number
   size: TshirtSize
@@ -23,7 +30,7 @@ interface SourceRowProps {
   onDeviceCountChange: (id: string, count: number) => void
   /** Kept for compatibility — tier changes are handled in TierPlacementTab */
   onLogTierChange?: (id: string, tier: LogTierKey) => void
-  onRetentionChange: (id: string, days: number) => void
+  onRetentionChange: (id: string, setting: RetentionSetting) => void
   onVariantChange: (id: string, variantId: string) => void
   onManualGbChange: (id: string, value: number) => void
   onSizeChange: (id: string, size: TshirtSize) => void
@@ -35,9 +42,9 @@ export function SourceRow({
   gbPerDay,
   deviceCount,
   logTier,
-  retentionDays,
+  retention,
   retentionMonthlyCostUsd,
-  retentionStrategy,
+  analyticsBilling,
   selectedVariantId,
   manualGbValue,
   size,
@@ -54,11 +61,11 @@ export function SourceRow({
   const tierDef = getTierDefinition(logTier)
   const activeVariantId = selectedVariantId ?? source.defaultVariantId
 
-  const retentionOptions =
-    logTier === 'analytics' && retentionStrategy === 'data-lake-mirror'
-      ? DATA_LAKE_MIRROR_RETENTION_OPTIONS
-      : tierDef.retentionOptions
   const freeWindowDays = tierDef.freeRetentionDays
+  const includedDefender = analyticsBilling === 'defender-isoc'
+    && ISOC_INCLUDED_ANALYTICS_SOURCE_IDS.has(source.id)
+  const analyticsOptions = optionsIncluding(analyticsRetentionOptions(source.id, analyticsBilling), retention.analyticsDays)
+  const totalOptions = optionsIncluding(totalRetentionOptions(retention.analyticsDays, logTier), retention.totalDays)
 
   function handleDeviceInput(raw: string) {
     const parsed = parseInt(raw, 10)
@@ -109,8 +116,8 @@ export function SourceRow({
                   Free
                 </span>
               )}
-              {logTier === 'analytics' && retentionStrategy === 'analytics-extended' && (
-                <span className="text-xs px-1.5 py-0.5 rounded bg-primary/15 text-primary-text font-medium">Extended</span>
+              {logTier === 'analytics' && retention.analyticsDays > freeWindowDays && (
+                <span className="text-xs px-1.5 py-0.5 rounded bg-primary/15 text-primary-text font-medium">Interactive</span>
               )}
             </div>
             {source.notes && (
@@ -266,21 +273,45 @@ export function SourceRow({
           {/* Right col (or full width if no devices/manual): retention */}
           {!source.isFree && (
             <div className={`flex flex-col gap-2 ${!source.manualGbPerDay && source.scaleBy !== 'devices' ? 'sm:col-span-2' : ''}`}>
-              {/* Retention */}
+              {logTier === 'analytics' && (
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor={`analytics-retention-${source.id}`}
+                    className="text-[10px] font-semibold text-light/60 uppercase tracking-widest whitespace-nowrap"
+                  >
+                    Analytics retention
+                  </label>
+                  <select
+                    id={`analytics-retention-${source.id}`}
+                    value={retention.analyticsDays}
+                    onChange={e => onRetentionChange(source.id, withAnalyticsDays(retention, Number(e.target.value)))}
+                    className="text-xs border border-white/15 rounded px-1.5 py-1 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent bg-surface text-light/70"
+                  >
+                    {analyticsOptions.map(days => (
+                      <option key={days} value={days}>
+                        {fmtRetentionOption(days, freeWindowDays)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <label
-                  htmlFor={`retention-${source.id}`}
+                  htmlFor={`total-retention-${source.id}`}
                   className="text-[10px] font-semibold text-light/60 uppercase tracking-widest whitespace-nowrap"
                 >
-                  Retention
+                  Total retention
                 </label>
                 <select
-                  id={`retention-${source.id}`}
-                  value={retentionDays}
-                  onChange={e => onRetentionChange(source.id, Number(e.target.value))}
+                  id={`total-retention-${source.id}`}
+                  value={retention.totalDays}
+                  onChange={e => onRetentionChange(
+                    source.id,
+                    withTotalDays(retention, Number(e.target.value), logTier, source.id, analyticsBilling),
+                  )}
                   className="text-xs border border-white/15 rounded px-1.5 py-1 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent bg-surface text-light/70"
                 >
-                  {retentionOptions.map(days => (
+                  {totalOptions.map(days => (
                     <option key={days} value={days}>
                       {fmtRetentionOption(days, freeWindowDays)}
                     </option>
@@ -292,6 +323,11 @@ export function SourceRow({
                   </span>
                 )}
               </div>
+              {includedDefender && (
+                <p className="text-[11px] text-light/60 leading-snug">
+                  Included Defender data: 90 days is free. 180, 365 and 730 days of Analytics retention are billed from the 180-day rate.
+                </p>
+              )}
               {logTier === 'data-lake' && freeWindowDays === 0 && (
                 <p className="text-[11px] text-light/60 leading-snug">
                   Billed for the whole period. Data-lake-only tables have no included free retention.

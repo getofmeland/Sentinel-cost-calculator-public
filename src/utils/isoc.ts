@@ -24,36 +24,10 @@ import {
   ISOC_INCLUDED_RETENTION_DAYS,
   IsocRates,
   PricingBundle,
-  RetentionStrategy,
+  type RetentionSetting,
 } from '../data/pricing'
 import { DEFENDER_SERVERS_FREE_GB_PER_SERVER_PER_DAY } from '../data/licenceBenefits'
-import type { LogTierKey } from '../data/logTiers'
 import { round2 } from './round'
-
-/** Analytics and total retention in days, as Microsoft's Manage table screen sets them. */
-export interface IsocRetentionSetting {
-  /** 0 for a table on the Data Lake tier only */
-  analyticsDays: number
-  totalDays: number
-}
-
-/**
- * Map the calculator's single retention setting onto Analytics and total days.
- * - Analytics Extended keeps the data interactive for the whole period.
- * - Mirror to Data Lake keeps the included 90 days interactive, then the lake.
- * - A Data Lake tier table has no Analytics retention.
- */
-export function isocRetentionSetting(
-  retentionDays: number,
-  logTier: LogTierKey,
-  strategy: RetentionStrategy,
-): IsocRetentionSetting {
-  const days = Math.max(0, retentionDays)
-  if (logTier === 'data-lake') return { analyticsDays: 0, totalDays: days }
-  if (strategy === 'analytics-extended') return { analyticsDays: days, totalDays: days }
-  const analyticsDays = Math.min(days, ISOC_INCLUDED_RETENTION_DAYS)
-  return { analyticsDays, totalDays: Math.max(days, analyticsDays) }
-}
 
 /**
  * Analytics retention Microsoft actually bills for included Defender data.
@@ -71,7 +45,7 @@ export function billedDefenderAnalyticsDays(analyticsDays: number): number {
  */
 export type DefenderRetentionShape = 'included' | 'extended' | 'lake-tail'
 
-export function defenderRetentionShape(setting: IsocRetentionSetting): DefenderRetentionShape {
+export function defenderRetentionShape(setting: RetentionSetting): DefenderRetentionShape {
   if (setting.analyticsDays > ISOC_INCLUDED_RETENTION_DAYS) return 'extended'
   // A 90-day Analytics period with a longer total is a lake tail: storage only
   // after Analytics ends, with no lake ingestion or processing.
@@ -87,7 +61,7 @@ export function defenderRetentionShape(setting: IsocRetentionSetting): DefenderR
  * processing for Data Lake tier tables, as Microsoft's estimate does.
  */
 export function isocRetentionUsdPerGb(
-  setting: IsocRetentionSetting,
+  setting: RetentionSetting,
   includedDefender: boolean,
   rates: IsocRates,
   daysPerMonth = 30,
@@ -121,48 +95,68 @@ export function isocRetentionUsdPerGb(
  * the stock of data the rate is charged against. For a Data Lake tier table
  * this is storage only; its ingestion is in IsocMonthly.dataLakeIngestionUsd.
  */
-export function isocRetentionUsd(
+export interface IsocRetentionParts {
+  totalUsd: number
+  /** Defender extended charge, or additional-data interactive retention past 90 days */
+  analyticsUsd: number
+  /** Lake storage after Analytics retention, or the whole period for a lake-only table */
+  lakeUsd: number
+}
+
+/**
+ * Steady-state monthly retention, split so a source that is interactive for
+ * part of the period and in the lake afterwards is not labelled as only one
+ * of those charges.
+ */
+export function isocRetentionParts(
   gbPerDay: number,
-  setting: IsocRetentionSetting,
+  setting: RetentionSetting,
   includedDefender: boolean,
   rates: IsocRates,
-): number {
-  const storageStock = (days: number) => (gbPerDay / DATA_LAKE_COMPRESSION_RATIO) * Math.max(0, days)
+): IsocRetentionParts {
+  const storage = (days: number) =>
+    (gbPerDay / DATA_LAKE_COMPRESSION_RATIO) * Math.max(0, days) * rates.dataLakeStorageUsdPerGbMonth
 
   if (setting.analyticsDays === 0) {
-    return round2(storageStock(setting.totalDays) * rates.dataLakeStorageUsdPerGbMonth)
+    const lake = storage(setting.totalDays)
+    return { analyticsUsd: 0, lakeUsd: round2(lake), totalUsd: round2(lake) }
   }
 
   if (includedDefender) {
     const shape = defenderRetentionShape(setting)
-    if (shape === 'included') return 0
+    if (shape === 'included') return { analyticsUsd: 0, lakeUsd: 0, totalUsd: 0 }
     if (shape === 'lake-tail') {
-      return round2(
-        storageStock(setting.totalDays - setting.analyticsDays) * rates.dataLakeStorageUsdPerGbMonth,
-      )
+      const lake = storage(setting.totalDays - setting.analyticsDays)
+      return { analyticsUsd: 0, lakeUsd: round2(lake), totalUsd: round2(lake) }
     }
-    const analytics = billedDefenderAnalyticsDays(setting.analyticsDays)
-    return round2(
-      gbPerDay * DAYS_PER_MONTH * rates.defenderExtendedRetentionUsdPerGb
-        + gbPerDay * Math.max(0, analytics - ISOC_DEFENDER_EXTENDED_RETENTION_MIN_DAYS)
-          * rates.analyticsRetentionUsdPerGbMonth
-        + storageStock(setting.totalDays - analytics) * rates.dataLakeStorageUsdPerGbMonth,
-    )
+    const analyticsDays = billedDefenderAnalyticsDays(setting.analyticsDays)
+    const analytics = gbPerDay * DAYS_PER_MONTH * rates.defenderExtendedRetentionUsdPerGb
+      + gbPerDay * Math.max(0, analyticsDays - ISOC_DEFENDER_EXTENDED_RETENTION_MIN_DAYS)
+        * rates.analyticsRetentionUsdPerGbMonth
+    const lake = storage(setting.totalDays - analyticsDays)
+    return { analyticsUsd: round2(analytics), lakeUsd: round2(lake), totalUsd: round2(analytics + lake) }
   }
 
-  return round2(
-    gbPerDay * Math.max(0, setting.analyticsDays - ISOC_INCLUDED_RETENTION_DAYS)
-      * rates.analyticsRetentionUsdPerGbMonth
-      + storageStock(setting.totalDays - setting.analyticsDays) * rates.dataLakeStorageUsdPerGbMonth,
-  )
+  const analytics = gbPerDay * Math.max(0, setting.analyticsDays - ISOC_INCLUDED_RETENTION_DAYS)
+    * rates.analyticsRetentionUsdPerGbMonth
+  const lake = storage(setting.totalDays - setting.analyticsDays)
+  return { analyticsUsd: round2(analytics), lakeUsd: round2(lake), totalUsd: round2(analytics + lake) }
+}
+
+export function isocRetentionUsd(
+  gbPerDay: number,
+  setting: RetentionSetting,
+  includedDefender: boolean,
+  rates: IsocRates,
+): number {
+  return isocRetentionParts(gbPerDay, setting, includedDefender, rates).totalUsd
 }
 
 export interface IsocRow {
   source: { id: string; isFree?: boolean; p2Eligible?: boolean }
   gbPerDay: number
   logTier: string
-  retentionStrategy: RetentionStrategy
-  retentionDays: number
+  retention: RetentionSetting
 }
 
 export interface IsocMonthly {
@@ -219,7 +213,9 @@ export function computeIsocMonthly(
   for (const row of rows) {
     if (row.source.isFree) continue
     const isIncluded = ISOC_INCLUDED_ANALYTICS_SOURCE_IDS.has(row.source.id)
-    const setting = isocRetentionSetting(row.retentionDays, row.logTier as LogTierKey, row.retentionStrategy)
+    const setting = row.logTier === 'data-lake'
+      ? { analyticsDays: 0, totalDays: row.retention.totalDays }
+      : row.retention
 
     if (row.logTier === 'analytics') {
       if (isIncluded) included += row.gbPerDay
@@ -231,16 +227,18 @@ export function computeIsocMonthly(
       lakeGb += row.gbPerDay
     }
 
-    const retention = isocRetentionUsd(row.gbPerDay, setting, isIncluded, pricing.isoc)
+    const parts = isocRetentionParts(row.gbPerDay, setting, isIncluded, pricing.isoc)
     if (isIncluded) {
-      defenderRetention += retention
-      if (setting.analyticsDays > ISOC_INCLUDED_RETENTION_DAYS) defenderExtended += retention
-      else defenderLakeTail += retention
+      defenderRetention += parts.totalUsd
+      defenderExtended += parts.analyticsUsd
+      defenderLakeTail += parts.lakeUsd
     } else {
-      otherRetention += retention
-      if (row.logTier === 'data-lake') byKind.dataLakeNative += retention
-      else if (row.retentionStrategy === 'analytics-extended') byKind.analyticsExtended += retention
-      else byKind.dataLakeMirror += retention
+      otherRetention += parts.totalUsd
+      if (row.logTier === 'data-lake' || setting.analyticsDays === 0) byKind.dataLakeNative += parts.lakeUsd
+      else {
+        byKind.analyticsExtended += parts.analyticsUsd
+        byKind.dataLakeMirror += parts.lakeUsd
+      }
     }
   }
 

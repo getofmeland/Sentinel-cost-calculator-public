@@ -1,4 +1,5 @@
-import type { RetentionStrategy } from './pricing'
+import type { RetentionSetting } from './pricing'
+import type { LogTierKey } from './logTiers'
 
 export type CompliancePresetId =
   | 'custom'
@@ -16,24 +17,26 @@ export interface CompliancePreset {
   /** Regulatory note displayed below the selector when active */
   note: string
   /**
-   * Retention to apply to sources on the Analytics tier.
-   * Capped at 730 days (Analytics max) when applying.
+   * Analytics-tier sources: interactive days and total days.
+   * A mirror keeps 90 days interactive and puts the rest in the lake.
    */
-  analyticsRetentionDays: number
-  /**
-   * Retention to apply to sources on the Data Lake tier.
-   * Data Lake supports up to 4,380 days (12 years).
-   */
-  dataLakeRetentionDays: number
+  analyticsRetention: RetentionSetting
+  /** Data Lake tier sources. analyticsDays is 0. */
+  dataLakeRetention: RetentionSetting
   /**
    * When true, a "Extend to 7 years" toggle is shown beside the preset.
-   * Applies only to fca-mifid2; bumps both retention values to 2,555 days.
+   * Applies only to fca-mifid2; bumps the mirror total to 2,555 days.
    */
   hasExtensionToggle?: boolean
-  /** Default retention strategy for Analytics-tier sources under this preset */
-  analyticsRetentionStrategy: RetentionStrategy
-  /** Per-source strategy overrides (id → strategy); used by FCA MiFID II hybrid preset */
-  perSourceStrategyOverrides?: Partial<Record<string, RetentionStrategy>>
+  /** Total days used when the extension toggle is on. Interactive overrides are left alone. */
+  extensionTotalDays?: number
+  /**
+   * Per-source Analytics settings. MiFID keeps Entra ID and M365 Audit
+   * interactive for two years, which is the Analytics maximum, and does not
+   * add a lake tail: that is what the previous single-strategy preset did.
+   * The two selects can add a tail if the customer wants the full five years.
+   */
+  perSourceRetention?: Partial<Record<string, RetentionSetting>>
 }
 
 export const COMPLIANCE_PRESETS: CompliancePreset[] = [
@@ -42,18 +45,16 @@ export const COMPLIANCE_PRESETS: CompliancePreset[] = [
     label: 'Custom',
     shortLabel: 'Custom',
     note: '',
-    analyticsRetentionDays: 0,
-    dataLakeRetentionDays: 0,
-    analyticsRetentionStrategy: 'data-lake-mirror',
+    analyticsRetention: { analyticsDays: 90, totalDays: 90 },
+    dataLakeRetention: { analyticsDays: 0, totalDays: 30 },
   },
   {
     id: 'iso27001',
     label: 'ISO 27001',
     shortLabel: 'ISO 27001',
     note: 'ISO 27001 mandates no specific retention period. 12 months is the industry-standard minimum to demonstrate adequate incident investigation capability.',
-    analyticsRetentionDays: 365,
-    dataLakeRetentionDays: 365,
-    analyticsRetentionStrategy: 'data-lake-mirror',
+    analyticsRetention: { analyticsDays: 90, totalDays: 365 },
+    dataLakeRetention: { analyticsDays: 0, totalDays: 365 },
   },
   {
     id: 'nhs-dspt',
@@ -63,9 +64,8 @@ export const COMPLIANCE_PRESETS: CompliancePreset[] = [
     // 12 months below is this tool's assumption, not a regulatory floor, and is
     // labelled as such so nobody cites it back to an auditor as a requirement.
     note: 'NHS DSPT requires logs to be retained for a "sufficient period" and searchable for malicious activity; NCSC CAF requires sufficient historical data for post-incident analysis. Neither specifies a period — 12 months is this tool\'s working assumption, aligned to the DSPT annual audit cycle.',
-    analyticsRetentionDays: 365,
-    dataLakeRetentionDays: 365,
-    analyticsRetentionStrategy: 'data-lake-mirror',
+    analyticsRetention: { analyticsDays: 90, totalDays: 365 },
+    dataLakeRetention: { analyticsDays: 0, totalDays: 365 },
   },
   {
     id: 'fca-general',
@@ -78,22 +78,23 @@ export const COMPLIANCE_PRESETS: CompliancePreset[] = [
     // (consumer credit, general insurance, payments) would have them buy
     // retention they are not required to hold.
     note: 'FCA SYSC 9.1.1R requires orderly records sufficient for the FCA to monitor compliance, but sets no specific period — the five-year rule in SYSC 9.1.2R applies to MiFID business only. Three years is a common industry baseline for incident and audit records. If you conduct MiFID business, use the MiFID II preset instead.',
-    analyticsRetentionDays: 1095,  // 3yr via mirror (no Analytics cap applies)
-    dataLakeRetentionDays: 1095,   // matches the note; was 5yr, which the note never justified
-    analyticsRetentionStrategy: 'data-lake-mirror',
+    analyticsRetention: { analyticsDays: 90, totalDays: 1095 },
+    dataLakeRetention: { analyticsDays: 0, totalDays: 1095 },
   },
   {
     id: 'fca-mifid2',
     label: 'FCA MiFID II',
     shortLabel: 'MiFID II',
     note: 'MiFID II Article 25 requires investment firms to retain records for five years (extendable to seven at FCA request). Hybrid approach: Entra ID and M365 Audit logs kept in Analytics extended retention for full KQL; all other sources mirrored to Data Lake for cost-effective 5-year storage.',
-    analyticsRetentionDays: 1825,  // 5yr via mirror; overridden sources capped at 730
-    dataLakeRetentionDays: 1825,
+    analyticsRetention: { analyticsDays: 90, totalDays: 1825 },
+    dataLakeRetention: { analyticsDays: 0, totalDays: 1825 },
     hasExtensionToggle: true,
-    analyticsRetentionStrategy: 'data-lake-mirror',
-    perSourceStrategyOverrides: {
-      'entra-id': 'analytics-extended',
-      'o365-audit': 'analytics-extended',
+    extensionTotalDays: 2555,
+    perSourceRetention: {
+      // Interactive cap is 730 days. These two stay there, with no lake tail,
+      // matching the previous preset. A longer total is a choice in the selectors.
+      'entra-id': { analyticsDays: 730, totalDays: 730 },
+      'o365-audit': { analyticsDays: 730, totalDays: 730 },
     },
   },
   {
@@ -101,9 +102,8 @@ export const COMPLIANCE_PRESETS: CompliancePreset[] = [
     label: 'PCI DSS 4.0',
     shortLabel: 'PCI DSS',
     note: 'PCI DSS 4.0 Requirement 10.5.1 mandates 12 months total retention with the most recent 3 months immediately available for analysis. Analytics sources receive 90-day retention; Data Lake sources receive 365 days for archive compliance.',
-    analyticsRetentionDays: 90,    // 3 months hot (= Analytics free window, no extra cost)
-    dataLakeRetentionDays: 365,
-    analyticsRetentionStrategy: 'data-lake-mirror',
+    analyticsRetention: { analyticsDays: 90, totalDays: 90 },
+    dataLakeRetention: { analyticsDays: 0, totalDays: 365 },
   },
 ]
 
@@ -111,4 +111,27 @@ export const DEFAULT_PRESET_ID: CompliancePresetId = 'custom'
 
 export function getPreset(id: CompliancePresetId): CompliancePreset {
   return COMPLIANCE_PRESETS.find(p => p.id === id)!
+}
+
+/**
+ * Both retention numbers for one source under a preset.
+ * The extension toggle lengthens the mirror and the lake-only total. Sources
+ * with their own interactive setting keep it.
+ */
+export function presetRetentionSetting(
+  preset: CompliancePreset,
+  tier: LogTierKey,
+  sourceId: string,
+  extended: boolean,
+): RetentionSetting {
+  const extend = extended && preset.hasExtensionToggle && preset.extensionTotalDays !== undefined
+  if (tier === 'data-lake') {
+    const totalDays = extend ? preset.extensionTotalDays! : preset.dataLakeRetention.totalDays
+    return { analyticsDays: 0, totalDays }
+  }
+  const override = preset.perSourceRetention?.[sourceId]
+  if (override) return { analyticsDays: override.analyticsDays, totalDays: override.totalDays }
+  const totalDays = extend ? preset.extensionTotalDays! : preset.analyticsRetention.totalDays
+  const analyticsDays = Math.min(preset.analyticsRetention.analyticsDays, totalDays)
+  return { analyticsDays, totalDays: Math.max(totalDays, analyticsDays) }
 }

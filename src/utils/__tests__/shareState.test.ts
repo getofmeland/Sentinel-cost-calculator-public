@@ -23,7 +23,6 @@ const fullState: ShareableState = {
   globalSize: 'L',
   activePresetId: 'pci-dss',
   mifidExtended: false,
-  globalRetentionStrategy: 'analytics-extended',
   licence: 'e5',
   defenderEnabled: true,
   region: 'westeurope',
@@ -32,11 +31,10 @@ const fullState: ShareableState = {
   serverLevels: { 'ws-dc': 'all' },
   deviceCounts: { dns: 6 },
   logTiers: { dns: 'data-lake', 'ws-dc': 'analytics' },
-  retentionDays: { 'entra-id': 365 },
+  retention: { 'entra-id': { analyticsDays: 365, totalDays: 365 } },
   selectedVariants: {},
   manualGbValues: {},
   sizeOverrides: { mde: 'XL' },
-  retentionStrategies: { 'entra-id': 'analytics-extended' },
   compute: {
     graphEnabled: true,
     graphSchedule: 'weekly',
@@ -176,8 +174,23 @@ describe('share state rejects untrusted input', () => {
   })
 
   it('caps retention days at the longest the Data Lake supports', () => {
-    const decoded = decodeShareState(`v=${SHARE_SCHEMA_VERSION}&rd=entra-id:999999`)!
-    expect(decoded.retentionDays['entra-id']).toBe(4380)
+    const decoded = decodeShareState(`v=${SHARE_SCHEMA_VERSION}&rt=entra-id:90~999999`)!
+    expect(decoded.retention['entra-id']).toEqual({ analyticsDays: 90, totalDays: 4380 })
+  })
+
+  it('migrates a version 1 mirror of 365 days to Analytics 90 and total 365', () => {
+    const decoded = decodeShareState('v=1&rd=entra-id:365')!
+    expect(decoded.retention['entra-id']).toEqual({ analyticsDays: 90, totalDays: 365 })
+  })
+
+  it('migrates version 1 analytics-extended to the same number for both periods', () => {
+    const decoded = decodeShareState('v=1&rs=analytics-extended&rd=entra-id:365')!
+    expect(decoded.retention['entra-id']).toEqual({ analyticsDays: 365, totalDays: 365 })
+  })
+
+  it('migrates a version 1 lake-only table to zero Analytics days', () => {
+    const decoded = decodeShareState('v=1&lt=dns:data-lake&rd=dns:365&st=dns:analytics-extended')!
+    expect(decoded.retention.dns).toEqual({ analyticsDays: 0, totalDays: 365 })
   })
 
   it('survives malformed map entries without throwing', () => {

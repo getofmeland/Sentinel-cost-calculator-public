@@ -1,9 +1,10 @@
 import { ServerWorkload } from '../data/serverWorkloads'
 import { TshirtSize, getSizeMultiplier, interpolateRange } from '../data/tshirtSizes'
-import { LogTierKey, defaultSelectedRetentionDays } from '../data/logTiers'
-import { PricingBundle, LogSourceGroup, RetentionStrategy } from '../data/pricing'
+import { LogTierKey } from '../data/logTiers'
+import { PricingBundle, LogSourceGroup, type RetentionSetting } from '../data/pricing'
 import { getDefaultTier } from '../data/tierPlacement'
-import { SourceEstimateRow, retentionCostUsd } from './ingestion'
+import { SourceEstimateRow, retentionCostBreakdown } from './ingestion'
+import { resolveRetention } from './retention'
 import { round2 } from './round'
 
 export function computeServerWorkloadRows(
@@ -13,9 +14,8 @@ export function computeServerWorkloadRows(
   sizeOverrides: Record<string, TshirtSize>,
   globalSize: TshirtSize,
   logTiers: Record<string, LogTierKey>,
-  retentionDays: Record<string, number>,
+  retention: Record<string, RetentionSetting>,
   pricing: PricingBundle,
-  retentionStrategies: Record<string, RetentionStrategy> = {},
 ): SourceEstimateRow[] {
   const rows: SourceEstimateRow[] = []
 
@@ -52,14 +52,8 @@ export function computeServerWorkloadRows(
 
     // Retention — shares summariseIngestion's implementation so the two cannot
     // drift apart, and so the free window comes from the tier definition.
-    const selectedRetention = retentionDays[workload.id] ?? defaultSelectedRetentionDays(logTier)
-    const strategy: RetentionStrategy =
-      logTier === 'data-lake'
-        ? 'data-lake-mirror'
-        : (retentionStrategies[workload.id] ?? 'data-lake-mirror')
-    const retentionMonthlyCostUsd = retentionCostUsd(
-      gbPerDay, selectedRetention, logTier, strategy, pricing,
-    )
+    const selectedRetention = resolveRetention(retention[workload.id], logTier)
+    const cost = retentionCostBreakdown(gbPerDay, selectedRetention, logTier, pricing)
 
     rows.push({
       source: {
@@ -72,10 +66,11 @@ export function computeServerWorkloadRows(
       },
       gbPerDay,
       logTier,
-      retentionStrategy: strategy,
+      retention: selectedRetention,
       dailyCostUsd,
-      retentionDays: selectedRetention,
-      retentionMonthlyCostUsd,
+      retentionMonthlyCostUsd: cost.totalUsd,
+      analyticsRetentionUsd: cost.analyticsUsd,
+      lakeRetentionUsd: cost.lakeUsd,
     })
   }
 

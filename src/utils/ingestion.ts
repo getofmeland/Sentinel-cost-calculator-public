@@ -1,19 +1,22 @@
-import { LOG_SOURCES, LogSource, PAYG_RATE_USD_PER_GB, EXCHANGE_RATE_USD_TO_GBP, DATA_LAKE_COMPRESSION_RATIO, RetentionStrategy, PricingBundle, STATIC_PRICING_BUNDLE } from '../data/pricing'
-import { LogTierKey, DEFAULT_LOG_TIER, getTierDefinition, defaultSelectedRetentionDays } from '../data/logTiers'
+import { LOG_SOURCES, LogSource, PAYG_RATE_USD_PER_GB, EXCHANGE_RATE_USD_TO_GBP, DATA_LAKE_COMPRESSION_RATIO, PricingBundle, STATIC_PRICING_BUNDLE, type RetentionSetting } from '../data/pricing'
+import { LogTierKey, DEFAULT_LOG_TIER, getTierDefinition } from '../data/logTiers'
 import { interpolateRange } from '../data/tshirtSizes'
+import { resolveRetention } from './retention'
 import { round2 } from './round'
 
 export interface SourceEstimateRow {
   source: LogSource
   gbPerDay: number
   logTier: LogTierKey
-  retentionStrategy: RetentionStrategy
+  retention: RetentionSetting
   /** Daily ingestion cost in USD for this source at its chosen tier rate (0 for free sources) */
   dailyCostUsd: number
-  /** Selected retention in days for this source */
-  retentionDays: number
   /** Monthly cost in USD for retention beyond the free period (0 if within free window) */
   retentionMonthlyCostUsd: number
+  /** Interactive Analytics days beyond the free window, at the Log Analytics rate */
+  analyticsRetentionUsd: number
+  /** Lake storage from the end of Analytics retention to the total, on 6:1 volume */
+  lakeRetentionUsd: number
 }
 
 export interface IngestionSummary {
@@ -61,26 +64,57 @@ export interface IngestionSummary {
  * Shared by summariseIngestion and computeServerWorkloadRows, which had
  * divergent copies of this arithmetic.
  */
+export interface RetentionCostBreakdown {
+  totalUsd: number
+  /** Interactive days past the Analytics free window */
+  analyticsUsd: number
+  /** Compressed lake storage. The whole period when the table is lake-only. */
+  lakeUsd: number
+}
+
+/**
+ * Monthly classic retention for one source.
+ *
+ * Analytics days beyond the tier's free window (90) are charged at the Log
+ * Analytics interactive rate, uncompressed. From analyticsDays to totalDays
+ * the remainder is lake storage on 6:1 volume. A Data Lake tier table
+ * (analyticsDays 0) pays that storage rate for the whole period: its free
+ * window is zero.
+ *
+ * 180 interactive days and 730 total is
+ * (GB/day × 90 × analytics rate) + (GB/day ÷ 6 × 550 × lake rate).
+ */
+export function retentionCostBreakdown(
+  gbPerDay: number,
+  setting: RetentionSetting,
+  logTier: LogTierKey,
+  pricing: PricingBundle,
+): RetentionCostBreakdown {
+  if (logTier === 'data-lake' || setting.analyticsDays <= 0) {
+    const days = Math.max(0, setting.totalDays)
+    const lakeUsd = round2(
+      (gbPerDay / DATA_LAKE_COMPRESSION_RATIO) * days * pricing.dataLakeRetentionRateUsd,
+    )
+    return { analyticsUsd: 0, lakeUsd, totalUsd: lakeUsd }
+  }
+
+  const freeWindowDays = getTierDefinition('analytics').freeRetentionDays
+  const analyticsExtra = Math.max(0, setting.analyticsDays - freeWindowDays)
+  const lakeDays = Math.max(0, setting.totalDays - setting.analyticsDays)
+  const analyticsUsd = round2(gbPerDay * analyticsExtra * pricing.analyticsExtendedRetentionRateUsd)
+  const lakeUsd = round2(
+    (gbPerDay / DATA_LAKE_COMPRESSION_RATIO) * lakeDays * pricing.dataLakeRetentionRateUsd,
+  )
+  return { analyticsUsd, lakeUsd, totalUsd: round2(analyticsUsd + lakeUsd) }
+}
+
 export function retentionCostUsd(
   gbPerDay: number,
-  selectedRetentionDays: number,
+  setting: RetentionSetting,
   logTier: LogTierKey,
-  strategy: RetentionStrategy,
   pricing: PricingBundle,
 ): number {
-  const freeWindowDays = getTierDefinition(logTier).freeRetentionDays
-  const extraDays = Math.max(0, selectedRetentionDays - freeWindowDays)
-  if (extraDays === 0) return 0
-
-  // Analytics extended retention keeps the data queryable in place, so it is
-  // billed uncompressed at the interactive rate. Everything else — native Data
-  // Lake and Analytics mirrored to the lake — is billed on compressed volume.
-  if (logTier === 'analytics' && strategy === 'analytics-extended') {
-    return round2(gbPerDay * extraDays * pricing.analyticsExtendedRetentionRateUsd)
-  }
-  return round2(
-    (gbPerDay / DATA_LAKE_COMPRESSION_RATIO) * extraDays * pricing.dataLakeRetentionRateUsd,
-  )
+  return retentionCostBreakdown(gbPerDay, setting, logTier, pricing).totalUsd
 }
 
 export function midpoint(range: [number, number]): number {
@@ -172,8 +206,7 @@ export function summariseIngestion(
   userCount: number,
   deviceCounts: Record<string, number>,
   logTiers: Record<string, LogTierKey>,
-  retentionDays: Record<string, number>,
-  retentionStrategies: Record<string, RetentionStrategy> = {},
+  retention: Record<string, RetentionSetting> = {},
   selectedVariants: Record<string, string> = {},
   manualGbValues: Record<string, number> = {},
   pricing: PricingBundle = STATIC_PRICING_BUNDLE,
@@ -195,17 +228,21 @@ export function summariseIngestion(
       const logTierRate = logTier === 'data-lake' ? pricing.dataLakeRateUsd : pricing.paygRateUsd
       const dailyCostUsd = source.isFree ? 0 : round2(gbPerDay * logTierRate)
 
-      const effectiveStrategy: RetentionStrategy =
-        logTier === 'data-lake'
-          ? 'data-lake-mirror'   // sentinel value for native DL — aggregated separately
-          : (retentionStrategies[source.id] ?? 'data-lake-mirror')
+      const selectedRetention = resolveRetention(retention[source.id], logTier)
+      const cost = source.isFree
+        ? { totalUsd: 0, analyticsUsd: 0, lakeUsd: 0 }
+        : retentionCostBreakdown(gbPerDay, selectedRetention, logTier, pricing)
 
-      const selectedRetention = retentionDays[source.id] ?? defaultSelectedRetentionDays(logTier)
-      const retentionMonthlyCostUsd = source.isFree
-        ? 0
-        : retentionCostUsd(gbPerDay, selectedRetention, logTier, effectiveStrategy, pricing)
-
-      return { source, gbPerDay, logTier, retentionStrategy: effectiveStrategy, dailyCostUsd, retentionDays: selectedRetention, retentionMonthlyCostUsd }
+      return {
+        source,
+        gbPerDay,
+        logTier,
+        retention: selectedRetention,
+        dailyCostUsd,
+        retentionMonthlyCostUsd: cost.totalUsd,
+        analyticsRetentionUsd: cost.analyticsUsd,
+        lakeRetentionUsd: cost.lakeUsd,
+      }
     })
 
   // Merge pre-computed server workload rows
@@ -232,17 +269,16 @@ export function summariseIngestion(
   const totalDailyCostUsd = round2(analyticsDailyCostUsd + dataLakeDailyCostUsd)
   const totalDailyCostGbp = round2(totalDailyCostUsd * fxRate)
 
+  // One source can pay both interactive retention and a lake tail, so the
+  // buckets sum the two parts rather than classifying the whole row.
   const analyticsExtendedRetentionMonthlyCostUsd = round2(
-    allRows.filter(r => r.logTier === 'analytics' && r.retentionStrategy === 'analytics-extended')
-        .reduce((s, r) => s + r.retentionMonthlyCostUsd, 0)
+    allRows.filter(r => r.logTier === 'analytics').reduce((s, r) => s + r.analyticsRetentionUsd, 0)
   )
   const dataLakeMirrorRetentionMonthlyCostUsd = round2(
-    allRows.filter(r => r.logTier === 'analytics' && r.retentionStrategy === 'data-lake-mirror')
-        .reduce((s, r) => s + r.retentionMonthlyCostUsd, 0)
+    allRows.filter(r => r.logTier === 'analytics').reduce((s, r) => s + r.lakeRetentionUsd, 0)
   )
   const dataLakeNativeRetentionMonthlyCostUsd = round2(
-    allRows.filter(r => r.logTier === 'data-lake')
-        .reduce((s, r) => s + r.retentionMonthlyCostUsd, 0)
+    allRows.filter(r => r.logTier === 'data-lake').reduce((s, r) => s + r.lakeRetentionUsd, 0)
   )
   const retentionMonthlyCostUsd = round2(
     analyticsExtendedRetentionMonthlyCostUsd + dataLakeMirrorRetentionMonthlyCostUsd + dataLakeNativeRetentionMonthlyCostUsd

@@ -31,7 +31,6 @@ import {
   LOG_SOURCES,
   PAYG_RATE_USD_PER_GB,
   EXCHANGE_RATE_USD_TO_GBP,
-  DATA_LAKE_COMPRESSION_RATIO,
   type PricingBundle,
   type CommitmentTier,
 } from '../../data/pricing'
@@ -304,10 +303,11 @@ describe('computeLicenceBenefits', () => {
       source,
       gbPerDay,
       logTier,
-      retentionStrategy: 'data-lake-mirror',
+      retention: { analyticsDays: 90, totalDays: 90 },
       dailyCostUsd: source.isFree ? 0 : round2(gbPerDay * 5.20),
-      retentionDays: 90,
       retentionMonthlyCostUsd: 0,
+      analyticsRetentionUsd: 0,
+      lakeRetentionUsd: 0,
     }
   }
 
@@ -724,7 +724,7 @@ describe('summariseIngestion', () => {
   const defaultUserCount = 1000
   const emptyDeviceCounts: Record<string, number> = {}
   const emptyLogTiers: Record<string, LogTierKey> = {}
-  const emptyRetentionDays: Record<string, number> = {}
+  const emptyRetentionDays: Record<string, { analyticsDays: number; totalDays: number }> = {}
 
   describe('empty selectedIds', () => {
     it('returns zero for all totals', () => {
@@ -825,7 +825,6 @@ describe('summariseIngestion', () => {
         emptyRetentionDays,
         {},
         {},
-        {},
         STATIC_PRICING_BUNDLE,
       )
 
@@ -835,7 +834,6 @@ describe('summariseIngestion', () => {
         emptyDeviceCounts,
         emptyLogTiers,
         emptyRetentionDays,
-        {},
         {},
         {},
         doubledPricing,
@@ -867,7 +865,6 @@ describe('summariseIngestion', () => {
         emptyRetentionDays,
         {},
         {},
-        {},
         STATIC_PRICING_BUNDLE,
         baseRate,
       )
@@ -878,7 +875,6 @@ describe('summariseIngestion', () => {
         emptyDeviceCounts,
         emptyLogTiers,
         emptyRetentionDays,
-        {},
         {},
         {},
         STATIC_PRICING_BUNDLE,
@@ -929,8 +925,11 @@ describe('retention free-window is read from logTiers.ts, not hardcoded', () => 
         1000,
         {},
         {},                          // logTiers → defaults to 'analytics'
-        { 'entra-id': 200 },          // force a retention selection of 200 days
-        {},                            // retentionStrategies → defaults to 'data-lake-mirror'
+        // Fully interactive for 200 days. The free window discounts only those
+        // Analytics days. A lake tail is measured from analyticsDays, not from
+        // the free window, so a mirror-shaped setting would not move when the
+        // window changes.
+        { 'entra-id': { analyticsDays: 200, totalDays: 200 } },
         {},
         {},
         STATIC_PRICING_BUNDLE,
@@ -940,30 +939,20 @@ describe('retention free-window is read from logTiers.ts, not hardcoded', () => 
       const row = summary.rows.find(r => r.source.id === 'entra-id')!
       expect(row.gbPerDay).toBeGreaterThan(0)
 
-      // What summariseIngestion ACTUALLY computes (hardcoded 90):
-      //   extraDays = 200 - 90 = 110
-      //   cost = round2((1.75/6) * 110 * 0.02) = 0.64
-      //
-      // What it SHOULD compute if it honoured the (now-updated) tier
-      // definition, matching the Data Lake native path's own pattern:
-      //   extraDays = 200 - tierDef.freeRetentionDays(60) = 140
-      //
-      // Rates are read from the pricing bundle rather than written out, so this
-      // test keeps isolating the hardcoded-90 defect after a re-price instead
-      // of failing for an unrelated reason.
+      // Interactive days past the free window, at the Analytics rate. The
+      // window is read from the tier definition: shortening it from 90 to 60
+      // bills 140 days instead of 110.
       const correctExtraDays = Math.max(0, 200 - analyticsDef.freeRetentionDays)
       const correctRetentionCost = round2(
-        (row.gbPerDay / DATA_LAKE_COMPRESSION_RATIO) *
+        row.gbPerDay *
           correctExtraDays *
-          STATIC_PRICING_BUNDLE.dataLakeRetentionRateUsd,
+          STATIC_PRICING_BUNDLE.analyticsExtendedRetentionRateUsd,
       )
 
-      // Shortening the free window lengthens the billable period, so the cost
-      // must be strictly higher than it would be under the original 90 days.
       const costUnderOriginalWindow = round2(
-        (row.gbPerDay / DATA_LAKE_COMPRESSION_RATIO) *
+        row.gbPerDay *
           (200 - originalFreeRetentionDays) *
-          STATIC_PRICING_BUNDLE.dataLakeRetentionRateUsd,
+          STATIC_PRICING_BUNDLE.analyticsExtendedRetentionRateUsd,
       )
       expect(correctExtraDays).toBeGreaterThan(200 - originalFreeRetentionDays)
       expect(correctRetentionCost).toBeGreaterThan(costUnderOriginalWindow)
@@ -999,7 +988,7 @@ describe('negative and NaN inputs are rejected by the calculation layer', () => 
   it('never produces a negative total from a negative manual GB value', () => {
     const summary = summariseIngestion(
       new Set(['custom-app']),
-      1000, {}, {}, {}, {}, {},
+      1000, {}, {}, {}, {},
       { 'custom-app': -50 },
       STATIC_PRICING_BUNDLE, EXCHANGE_RATE_USD_TO_GBP,
     )
@@ -1012,7 +1001,7 @@ describe('negative and NaN inputs are rejected by the calculation layer', () => 
   it('degrades a NaN manual GB value to zero rather than contaminating totals', () => {
     const summary = summariseIngestion(
       new Set(['custom-app']),
-      1000, {}, {}, {}, {}, {},
+      1000, {}, {}, {}, {},
       { 'custom-app': NaN },
       STATIC_PRICING_BUNDLE, EXCHANGE_RATE_USD_TO_GBP,
     )
@@ -1073,7 +1062,7 @@ describe('optimisedMonthly applies the licence grant exactly once', () => {
 
     // Step 1: ingestion summary (same as IngestionEstimator.tsx)
     const summary = summariseIngestion(
-      selectedIds, userCount, deviceCounts, {}, {}, {}, {}, {}, STATIC_PRICING_BUNDLE, 0.79,
+      selectedIds, userCount, deviceCounts, {}, {}, {}, {}, STATIC_PRICING_BUNDLE, 0.79,
     )
 
     // Step 2: licence benefits — this NETS the E5 grant out of billableAnalyticsGbPerDay

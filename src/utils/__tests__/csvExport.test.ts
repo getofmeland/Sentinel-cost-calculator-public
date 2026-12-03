@@ -57,10 +57,10 @@ describe('toCsv', () => {
 
 const summary = {
   rows: [
-    { source: { id: 'mde', label: 'Defender for Endpoint', isFree: false }, gbPerDay: 4, logTier: 'analytics', dailyCostUsd: 21.52, retentionDays: 90, retentionMonthlyCostUsd: 0 },
-    { source: { id: 'dns', label: 'DNS', isFree: false }, gbPerDay: 6, logTier: 'analytics', dailyCostUsd: 32.28, retentionDays: 90, retentionMonthlyCostUsd: 0 },
-    { source: { id: 'azure-activity', label: 'Azure Activity', isFree: true }, gbPerDay: 1, logTier: 'analytics', dailyCostUsd: 0, retentionDays: 90, retentionMonthlyCostUsd: 0 },
-    { source: { id: 'dns-lake', label: 'Firewall', isFree: false }, gbPerDay: 8, logTier: 'data-lake', dailyCostUsd: 1.5, retentionDays: 30, retentionMonthlyCostUsd: 0.2 },
+    { source: { id: 'mde', label: 'Defender for Endpoint', isFree: false }, gbPerDay: 4, logTier: 'analytics', dailyCostUsd: 21.52, retention: { analyticsDays: 90, totalDays: 90 }, retentionMonthlyCostUsd: 0 },
+    { source: { id: 'dns', label: 'DNS', isFree: false }, gbPerDay: 6, logTier: 'analytics', dailyCostUsd: 32.28, retention: { analyticsDays: 90, totalDays: 90 }, retentionMonthlyCostUsd: 0 },
+    { source: { id: 'azure-activity', label: 'Azure Activity', isFree: true }, gbPerDay: 1, logTier: 'analytics', dailyCostUsd: 0, retention: { analyticsDays: 90, totalDays: 90 }, retentionMonthlyCostUsd: 0 },
+    { source: { id: 'dns-lake', label: 'Firewall', isFree: false }, gbPerDay: 8, logTier: 'data-lake', dailyCostUsd: 1.5, retention: { analyticsDays: 0, totalDays: 30 }, retentionMonthlyCostUsd: 0.2 },
   ],
   totalGbPerDay: 19,
   freeGbPerDay: 1,
@@ -112,8 +112,7 @@ describe('buildEstimateCsv', () => {
         gbPerDay: 30,
         logTier: 'analytics' as const,
         dailyCostUsd: 161.4,
-        retentionStrategy: 'data-lake-mirror' as const,
-        retentionDays: 365,
+        retention: { analyticsDays: 90, totalDays: 365 },
         // Deliberately wrong classic figure, so the test fails if ISOC is not used.
         retentionMonthlyCostUsd: 99,
       },
@@ -122,8 +121,7 @@ describe('buildEstimateCsv', () => {
         gbPerDay: 6,
         logTier: 'data-lake' as const,
         dailyCostUsd: 6 * 0.1875,
-        retentionStrategy: 'data-lake-mirror' as const,
-        retentionDays: 180,
+        retention: { analyticsDays: 0, totalDays: 180 },
         retentionMonthlyCostUsd: 99,
       },
     ] as unknown as SourceEstimateRow[]
@@ -146,8 +144,8 @@ describe('buildEstimateCsv', () => {
     const bySource: Record<string, { ingestion: number; retention: number }> = {}
     for (const line of csv.split('\r\n')) {
       const parts = line.split(',')
-      if (parts.length === 7 && parts[0] !== 'Source') {
-        bySource[parts[0]] = { ingestion: Number(parts[4]), retention: Number(parts[6]) }
+      if (parts.length === 8 && parts[0] !== 'Source') {
+        bySource[parts[0]] = { ingestion: Number(parts[4]), retention: Number(parts[7]) }
       }
     }
     expect(bySource['Defender for Endpoint']).toEqual({ ingestion: 0, retention: 33 })

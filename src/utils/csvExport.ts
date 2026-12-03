@@ -10,7 +10,7 @@ import {
 } from '../data/pricing'
 import type { ComputeCostBreakdown } from './compute'
 import type { LogTierKey } from '../data/logTiers'
-import { isocRetentionSetting, isocRetentionUsd } from './isoc'
+import { isocRetentionUsd } from './isoc'
 
 /**
  * Escape a CSV field. Quotes anything containing a delimiter, quote or newline,
@@ -68,11 +68,9 @@ export function isocCsvRowCosts(
   if (row.source.isFree) return { ingestionUsd: 0, retentionUsd: 0 }
   const logTier = row.logTier as LogTierKey
   const included = logTier === 'analytics' && ISOC_INCLUDED_ANALYTICS_SOURCE_IDS.has(row.source.id)
-  const setting = isocRetentionSetting(
-    row.retentionDays,
-    logTier,
-    row.retentionStrategy ?? 'data-lake-mirror',
-  )
+  const setting = logTier === 'data-lake'
+    ? { analyticsDays: 0, totalDays: row.retention.totalDays }
+    : row.retention
   const retentionUsd = isocRetentionUsd(row.gbPerDay, setting, included, rates)
   if (logTier === 'data-lake') {
     return {
@@ -107,7 +105,7 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
     ['Licensed seats', o.licensedSeats == null ? 'Assumed equal to user count' : o.licensedSeats],
     ['Note', 'Planning estimate based on public Azure list pricing. Not a quote.'],
     [],
-    ['Source', 'Tier', 'GB/day', 'Billable', `Ingestion/month (${o.currency})`, 'Retention days', `Retention/month (${o.currency})`],
+    ['Source', 'Tier', 'GB/day', 'Billable', `Ingestion/month (${o.currency})`, 'Analytics days', 'Total days', `Retention/month (${o.currency})`],
   ]
 
   for (const row of o.summary.rows) {
@@ -129,7 +127,8 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
       row.gbPerDay.toFixed(2),
       row.source.isFree ? 'No (free)' : included ? 'Included with ISOC' : 'Yes',
       money(ingestionUsd),
-      row.retentionDays,
+      row.retention.analyticsDays,
+      row.retention.totalDays,
       money(retentionUsd),
     ])
   }

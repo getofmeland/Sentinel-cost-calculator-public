@@ -6,7 +6,6 @@ import {
   billedDefenderAnalyticsDays,
   computeIsocMonthly,
   defenderRetentionShape,
-  isocRetentionSetting,
   isocRetentionUsd,
   isocRetentionUsdPerGb,
   type IsocRow,
@@ -90,37 +89,25 @@ describe('Defender retention on the UK South price list', () => {
   })
 })
 
-describe('mapping the calculator retention setting', () => {
-  it('Analytics Extended keeps the data interactive for the whole period', () => {
-    expect(isocRetentionSetting(365, 'analytics', 'analytics-extended')).toEqual({ analyticsDays: 365, totalDays: 365 })
-  })
-
-  it('Mirror keeps the included 90 days interactive, then the lake', () => {
-    expect(isocRetentionSetting(365, 'analytics', 'data-lake-mirror')).toEqual({ analyticsDays: 90, totalDays: 365 })
-  })
-
-  it('a Data Lake tier table has no Analytics retention', () => {
-    expect(isocRetentionSetting(365, 'data-lake', 'data-lake-mirror')).toEqual({ analyticsDays: 0, totalDays: 365 })
-  })
-})
-
 const row = (
   id: string,
   gbPerDay: number,
-  retentionDays: number,
+  retention: IsocRow['retention'],
   extra: Partial<IsocRow> = {},
 ): IsocRow => ({
   source: { id, isFree: false },
   gbPerDay,
   logTier: 'analytics',
-  retentionStrategy: 'data-lake-mirror',
-  retentionDays,
+  retention,
   ...extra,
 })
 
 describe('computeIsocMonthly', () => {
   it('bills additional data on the ISOC meter and leaves included Defender data off it', () => {
-    const result = computeIsocMonthly([row('mde', 20, 90), row('third-party-firewall', 10, 90)], STATIC_PRICING_BUNDLE)
+    const result = computeIsocMonthly([
+      row('mde', 20, { analyticsDays: 90, totalDays: 90 }),
+      row('third-party-firewall', 10, { analyticsDays: 90, totalDays: 90 }),
+    ], STATIC_PRICING_BUNDLE)
     expect(result.includedGbPerDay).toBe(20)
     expect(result.paidGbPerDay).toBe(10)
     expect(result.ingestionUsd).toBeCloseTo(10 * 2.88 * DAYS_PER_MONTH, 1)
@@ -129,7 +116,7 @@ describe('computeIsocMonthly', () => {
 
   it('charges Defender Extended Retention when Defender data is kept 180 days', () => {
     const result = computeIsocMonthly(
-      [row('mde', 30, 180, { retentionStrategy: 'analytics-extended' })],
+      [row('mde', 30, { analyticsDays: 180, totalDays: 180 })],
       STATIC_PRICING_BUNDLE,
     )
     // Previously billed at the Log Analytics rate from day 90: 30 x 90 x 0.13 = $351.
@@ -140,8 +127,8 @@ describe('computeIsocMonthly', () => {
   it('prices other retention and lake on ISOC meters, not Sentinel ones', () => {
     const result = computeIsocMonthly(
       [
-        row('third-party-firewall', 10, 180, { retentionStrategy: 'analytics-extended' }),
-        row('nsg-flow', 6, 180, { logTier: 'data-lake' }),
+        row('third-party-firewall', 10, { analyticsDays: 180, totalDays: 180 }),
+        row('nsg-flow', 6, { analyticsDays: 0, totalDays: 180 }, { logTier: 'data-lake' }),
       ],
       STATIC_PRICING_BUNDLE,
     )
@@ -152,7 +139,7 @@ describe('computeIsocMonthly', () => {
 
   it('reports the P2 allowance without applying it', () => {
     const result = computeIsocMonthly(
-      [row('win-sec', 60, 90, { source: { id: 'win-sec', isFree: false, p2Eligible: true } })],
+      [row('win-sec', 60, { analyticsDays: 90, totalDays: 90 }, { source: { id: 'win-sec', isFree: false, p2Eligible: true } })],
       STATIC_PRICING_BUNDLE,
       { enabled: true, enrolledServers: 200 },
     )
@@ -163,24 +150,19 @@ describe('computeIsocMonthly', () => {
 
   it('skips free sources entirely', () => {
     const result = computeIsocMonthly(
-      [row('azure-activity', 5, 365, { source: { id: 'azure-activity', isFree: true } })],
+      [row('azure-activity', 5, { analyticsDays: 90, totalDays: 365 }, { source: { id: 'azure-activity', isFree: true } })],
       STATIC_PRICING_BUNDLE,
     )
     expect(result.totalExComputeUsd).toBe(0)
   })
 
   it('ISO 27001 mirror of included Defender data is storage only after 90 days', () => {
+    const setting = getPreset('iso27001').analyticsRetention
     const result = computeIsocMonthly(
-      [row('mde', 30, getPreset('iso27001').analyticsRetentionDays, {
-        retentionStrategy: getPreset('iso27001').analyticsRetentionStrategy,
-      })],
+      [row('mde', 30, setting)],
       STATIC_PRICING_BUNDLE,
     )
-    expect(isocRetentionSetting(
-      getPreset('iso27001').analyticsRetentionDays,
-      'analytics',
-      getPreset('iso27001').analyticsRetentionStrategy,
-    )).toEqual({ analyticsDays: 90, totalDays: 365 })
+    expect(setting).toEqual({ analyticsDays: 90, totalDays: 365 })
     expect(result.ingestionUsd).toBe(0)
     expect(result.dataLakeIngestionUsd).toBe(0)
     expect(result.defenderRetentionUsd).toBe(33)
@@ -191,7 +173,7 @@ describe('computeIsocMonthly', () => {
 
   it('a Data Lake tier table still pays ingestion, processing and storage', () => {
     const result = computeIsocMonthly(
-      [row('nsg-flow', 6, 180, { logTier: 'data-lake' })],
+      [row('nsg-flow', 6, { analyticsDays: 0, totalDays: 180 }, { logTier: 'data-lake' })],
       STATIC_PRICING_BUNDLE,
     )
     expect(isocRetentionUsdPerGb({ analyticsDays: 0, totalDays: 180 }, false, STATIC_ISOC_RATES))

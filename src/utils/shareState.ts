@@ -1,4 +1,5 @@
-import { LOG_SOURCES, RetentionStrategy } from '../data/pricing'
+import { LOG_SOURCES, type RetentionSetting, type RetentionStrategy } from '../data/pricing'
+import { retentionFromLegacy, clampRetentionDays, MAX_RETENTION_DAYS } from './retention'
 import { MIN_USERS, MAX_USERS } from '../data/segments'
 import { SERVER_WORKLOADS } from '../data/serverWorkloads'
 import { LogTierKey } from '../data/logTiers'
@@ -30,8 +31,12 @@ import { ADI_POOL_VCORES, type AdiPoolVCores } from '../data/pricing'
  *    input arriving straight into the pricing maths.
  */
 
-/** Bumped when the encoding changes shape. Unknown versions are ignored rather than misread. */
-export const SHARE_SCHEMA_VERSION = 1
+/**
+ * Bumped when the encoding changes shape. The previous version is migrated.
+ * Anything older or newer is ignored rather than misread.
+ */
+export const SHARE_SCHEMA_VERSION = 2
+const PREVIOUS_SHARE_SCHEMA_VERSION = 1
 
 // Imported from the segment definitions so the slider bounds and the bounds a
 // shared link is validated against cannot drift apart, and re-exported because
@@ -44,7 +49,6 @@ export interface ShareableState {
   globalSize: TshirtSize
   activePresetId: CompliancePresetId
   mifidExtended: boolean
-  globalRetentionStrategy: RetentionStrategy
   licence: M365Licence
   defenderEnabled: boolean
   region: string
@@ -53,11 +57,11 @@ export interface ShareableState {
   serverLevels: Record<string, string>
   deviceCounts: Record<string, number>
   logTiers: Record<string, LogTierKey>
-  retentionDays: Record<string, number>
+  /** Per-source Analytics days and total days. Absent means the tier default. */
+  retention: Record<string, RetentionSetting>
   selectedVariants: Record<string, string>
   manualGbValues: Record<string, number>
   sizeOverrides: Record<string, TshirtSize>
-  retentionStrategies: Record<string, RetentionStrategy>
   compute: ComputeConfig
   /** Classic Sentinel billing unless the link explicitly selects Defender ISOC. */
   analyticsBilling: AnalyticsBillingMode
@@ -71,7 +75,6 @@ export const DEFAULT_SHARE_STATE: ShareableState = {
   globalSize: 'M',
   activePresetId: 'custom',
   mifidExtended: false,
-  globalRetentionStrategy: 'data-lake-mirror',
   licence: 'none',
   defenderEnabled: false,
   region: 'uksouth',
@@ -80,11 +83,10 @@ export const DEFAULT_SHARE_STATE: ShareableState = {
   serverLevels: {},
   deviceCounts: {},
   logTiers: {},
-  retentionDays: {},
+  retention: {},
   selectedVariants: {},
   manualGbValues: {},
   sizeOverrides: {},
-  retentionStrategies: {},
   compute: DEFAULT_COMPUTE_CONFIG,
   analyticsBilling: 'classic',
   licensedSeats: null,
@@ -151,7 +153,6 @@ export function encodeShareState(state: ShareableState): string {
   if (state.globalSize !== d.globalSize) p.set('sz', state.globalSize)
   if (state.activePresetId !== d.activePresetId) p.set('p', state.activePresetId)
   if (state.mifidExtended) p.set('mx', '1')
-  if (state.globalRetentionStrategy !== d.globalRetentionStrategy) p.set('rs', state.globalRetentionStrategy)
   if (state.licence !== d.licence) p.set('l', state.licence)
   if (state.defenderEnabled) p.set('df', '1')
   if (state.region !== d.region) p.set('r', state.region)
@@ -164,16 +165,20 @@ export function encodeShareState(state: ShareableState): string {
     ['sl', state.serverLevels],
     ['dc', state.deviceCounts],
     ['lt', state.logTiers],
-    ['rd', state.retentionDays],
     ['sv', state.selectedVariants],
     ['mg', state.manualGbValues],
     ['so', state.sizeOverrides],
-    ['st', state.retentionStrategies],
   ]
   for (const [key, map] of maps) {
     const encoded = encodeMap(map)
     if (encoded) p.set(key, encoded)
   }
+
+  const retentionEncoded = Object.entries(state.retention)
+    .filter(([, setting]) => setting && Number.isFinite(setting.analyticsDays) && Number.isFinite(setting.totalDays))
+    .map(([id, setting]) => `${id}:${clampRetentionDays(setting.analyticsDays)}~${clampRetentionDays(setting.totalDays)}`)
+    .join(',')
+  if (retentionEncoded) p.set('rt', retentionEncoded)
 
   // Compute config travels as one compact field, and only when a meter is on.
   // Order is positional, so the parser must stay in step with this list.
@@ -221,18 +226,19 @@ function positiveFloat(raw: string, max: number): number | null {
  */
 export function decodeShareState(search: string): ShareableState | null {
   const p = new URLSearchParams(search)
-  const version = p.get('v')
-  if (!version) return null
-  if (Number.parseInt(version, 10) !== SHARE_SCHEMA_VERSION) {
-    console.warn(`[shareState] Ignoring link with unsupported schema version ${version}`)
+  const versionRaw = p.get('v')
+  if (!versionRaw) return null
+  const version = Number.parseInt(versionRaw, 10)
+  if (version !== SHARE_SCHEMA_VERSION && version !== PREVIOUS_SHARE_SCHEMA_VERSION) {
+    console.warn(`[shareState] Ignoring link with unsupported schema version ${versionRaw}`)
     return null
   }
 
   const state: ShareableState = {
     ...DEFAULT_SHARE_STATE,
     serverCounts: {}, serverLevels: {}, deviceCounts: {}, logTiers: {},
-    retentionDays: {}, selectedVariants: {}, manualGbValues: {},
-    sizeOverrides: {}, retentionStrategies: {},
+    retention: {}, selectedVariants: {}, manualGbValues: {},
+    sizeOverrides: {},
   }
 
   const userCount = p.get('u')
@@ -249,11 +255,6 @@ export function decodeShareState(search: string): ShareableState | null {
 
   state.mifidExtended = p.get('mx') === '1'
   state.defenderEnabled = p.get('df') === '1'
-
-  const strategy = p.get('rs')
-  if (strategy && STRATEGIES.has(strategy as RetentionStrategy)) {
-    state.globalRetentionStrategy = strategy as RetentionStrategy
-  }
 
   const licence = p.get('l')
   if (licence && LICENCE_IDS.has(licence as M365Licence)) state.licence = licence as M365Licence
@@ -298,10 +299,33 @@ export function decodeShareState(search: string): ShareableState | null {
     if (ANY_ID.has(id) && TIERS.has(raw as LogTierKey)) state.logTiers[id] = raw as LogTierKey
   }
 
-  for (const [id, raw] of decodeMap(p.get('rd'))) {
-    if (!ANY_ID.has(id)) continue
-    const n = clampInt(raw, 0, 4380)
-    if (n !== null) state.retentionDays[id] = n
+  if (version === SHARE_SCHEMA_VERSION) {
+    for (const [id, raw] of decodeMap(p.get('rt'))) {
+      if (!ANY_ID.has(id)) continue
+      const [analyticsRaw, totalRaw] = raw.split('~')
+      const analyticsDays = clampInt(analyticsRaw ?? '', 0, MAX_RETENTION_DAYS)
+      const totalDays = clampInt(totalRaw ?? '', 0, MAX_RETENTION_DAYS)
+      if (analyticsDays === null || totalDays === null) continue
+      state.retention[id] = { analyticsDays, totalDays: Math.max(totalDays, analyticsDays) }
+    }
+  } else {
+    // Version 1 stored one strategy and one day count. Migrate rather than drop the link.
+    let globalStrategy: RetentionStrategy = 'data-lake-mirror'
+    const rs = p.get('rs')
+    if (rs && STRATEGIES.has(rs as RetentionStrategy)) globalStrategy = rs as RetentionStrategy
+    const perSource = new Map<string, RetentionStrategy>()
+    for (const [id, raw] of decodeMap(p.get('st'))) {
+      if (ANY_ID.has(id) && STRATEGIES.has(raw as RetentionStrategy)) {
+        perSource.set(id, raw as RetentionStrategy)
+      }
+    }
+    for (const [id, raw] of decodeMap(p.get('rd'))) {
+      if (!ANY_ID.has(id)) continue
+      const days = clampInt(raw, 0, MAX_RETENTION_DAYS)
+      if (days === null) continue
+      const tier: LogTierKey = state.logTiers[id] === 'data-lake' ? 'data-lake' : 'analytics'
+      state.retention[id] = retentionFromLegacy(days, tier, perSource.get(id) ?? globalStrategy)
+    }
   }
 
   for (const [id, raw] of decodeMap(p.get('sv'))) {
@@ -319,12 +343,6 @@ export function decodeShareState(search: string): ShareableState | null {
 
   for (const [id, raw] of decodeMap(p.get('so'))) {
     if (ANY_ID.has(id) && SIZES.has(raw as TshirtSize)) state.sizeOverrides[id] = raw as TshirtSize
-  }
-
-  for (const [id, raw] of decodeMap(p.get('st'))) {
-    if (ANY_ID.has(id) && STRATEGIES.has(raw as RetentionStrategy)) {
-      state.retentionStrategies[id] = raw as RetentionStrategy
-    }
   }
 
   const compute = p.get('cp')
