@@ -128,7 +128,7 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
     const retentionUsd = isocCosts ? isocCosts.retentionUsd : row.retentionMonthlyCostUsd
     rows.push([
       row.source.label,
-      row.logTier === 'data-lake' ? 'Data Lake' : 'Analytics',
+      row.logTier === 'data-lake' ? 'Data Lake' : row.logTier === 'basic' ? 'Basic' : 'Analytics',
       row.gbPerDay.toFixed(2),
       row.source.isFree ? 'No (free)' : included ? 'Included with ISOC' : 'Yes',
       money(ingestionUsd),
@@ -165,7 +165,7 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
       const isocCosts = isocCsvRowCosts(row, isocRate, isocRates)
       rows.push([
         row.source.label,
-        row.logTier === 'data-lake' ? 'Data Lake' : 'Analytics',
+        row.logTier === 'data-lake' ? 'Data Lake' : row.logTier === 'basic' ? 'Basic' : 'Analytics',
         row.gbPerDay.toFixed(2),
         row.source.isFree ? 'No (free)' : included ? 'Included with ISOC' : 'Yes',
         money(isocCosts.ingestionUsd),

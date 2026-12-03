@@ -47,7 +47,11 @@ export function computeServerWorkloadRows(
       (recommended === 'data-lake' ? 'data-lake' : 'analytics')
 
     // Daily cost
-    const logTierRate = logTier === 'data-lake' ? pricing.dataLakeRateUsd : pricing.paygRateUsd
+    const logTierRate = logTier === 'data-lake'
+      ? pricing.dataLakeRateUsd
+      : logTier === 'basic'
+        ? pricing.basicLogsRateUsd
+        : pricing.paygRateUsd
     const dailyCostUsd = round2(gbPerDay * logTierRate)
 
     // Retention — shares summariseIngestion's implementation so the two cannot

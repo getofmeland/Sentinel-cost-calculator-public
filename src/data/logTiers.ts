@@ -1,6 +1,8 @@
 import {
   PAYG_RATE_USD_PER_GB,
   DATA_LAKE_RATE_USD_PER_GB,
+  BASIC_LOGS_RATE_USD_PER_GB,
+  BASIC_LOGS_EXTENDED_RETENTION_RATE_USD_PER_GB_PER_MONTH,
   ANALYTICS_INTERACTIVE_RETENTION_RATE_USD_PER_GB_PER_MONTH,
   DATA_LAKE_RETENTION_RATE_USD_PER_GB_PER_MONTH,
 } from './pricing'
@@ -10,7 +12,7 @@ import {
 // carried on the pricing bundle as defenderIsocRateUsd. Data Lake ingestion
 // stays on its own meters either way.
 
-export type LogTierKey = 'analytics' | 'data-lake'
+export type LogTierKey = 'analytics' | 'data-lake' | 'basic'
 
 export interface LogTierDefinition {
   key: LogTierKey
@@ -57,6 +59,20 @@ export const LOG_TIER_DEFINITIONS: LogTierDefinition[] = [
     retentionOptions: [30, 90, 180, 365, 730, 1095, 1825, 2555, 3650, 4380],
     extendedRetentionRateUsdPerGbPerMonth: DATA_LAKE_RETENTION_RATE_USD_PER_GB_PER_MONTH,
     kqlCapability: 'Limited KQL — simple queries only',
+    commitmentTiersApply: false,
+  },
+  {
+    key: 'basic',
+    label: 'Basic',
+    rateUsdPerGb: BASIC_LOGS_RATE_USD_PER_GB,
+    // Interactive retention on the Basic plan is 30 days. Queries are billed
+    // per GB scanned and are not included here. There is no separate Basic
+    // retention meter in this estimate: the plan is offered for the ingestion
+    // saving, which is how Analyse mode prices a move to Basic.
+    freeRetentionDays: 30,
+    retentionOptions: [30],
+    extendedRetentionRateUsdPerGbPerMonth: BASIC_LOGS_EXTENDED_RETENTION_RATE_USD_PER_GB_PER_MONTH,
+    kqlCapability: 'Full KQL on this table. Queries are billed per GB scanned. Interactive retention is 30 days.',
     commitmentTiersApply: false,
   },
 ]

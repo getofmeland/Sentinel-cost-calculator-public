@@ -29,9 +29,12 @@ export interface IngestionSummary {
   analyticsGbPerDay: number
   /** Non-free GB/day on Data Lake tier */
   dataLakeGbPerDay: number
+  /** Non-free GB/day on the Basic plan. Not eligible for commitment tiers. */
+  basicGbPerDay: number
   /** Analytics PAYG daily cost USD — commitment tier savings on top of this */
   analyticsDailyCostUsd: number
   dataLakeDailyCostUsd: number
+  basicDailyCostUsd: number
   /** Sum of all tier daily costs USD */
   totalDailyCostUsd: number
   totalDailyCostGbp: number
@@ -225,7 +228,11 @@ export function summariseIngestion(
         sourceSizeMultipliers[source.id] ?? 0.5,
       )
       const logTier: LogTierKey = (logTiers[source.id] as LogTierKey | undefined) ?? DEFAULT_LOG_TIER
-      const logTierRate = logTier === 'data-lake' ? pricing.dataLakeRateUsd : pricing.paygRateUsd
+      const logTierRate = logTier === 'data-lake'
+        ? pricing.dataLakeRateUsd
+        : logTier === 'basic'
+          ? pricing.basicLogsRateUsd
+          : pricing.paygRateUsd
       const dailyCostUsd = source.isFree ? 0 : round2(gbPerDay * logTierRate)
 
       const selectedRetention = resolveRetention(retention[source.id], logTier)
@@ -263,13 +270,19 @@ export function summariseIngestion(
   const dataLakeGbPerDay = round2(
     nonFreeRows.filter(r => r.logTier === 'data-lake').reduce((s, r) => s + r.gbPerDay, 0),
   )
-  const billableGbPerDay = round2(analyticsGbPerDay + dataLakeGbPerDay)
+  const basicGbPerDay = round2(
+    nonFreeRows.filter(r => r.logTier === 'basic').reduce((s, r) => s + r.gbPerDay, 0),
+  )
+  const billableGbPerDay = round2(analyticsGbPerDay + dataLakeGbPerDay + basicGbPerDay)
 
   const analyticsDailyCostUsd = round2(analyticsGbPerDay * pricing.paygRateUsd)
   const dataLakeDailyCostUsd = round2(
     nonFreeRows.filter(r => r.logTier === 'data-lake').reduce((s, r) => s + r.dailyCostUsd, 0),
   )
-  const totalDailyCostUsd = round2(analyticsDailyCostUsd + dataLakeDailyCostUsd)
+  const basicDailyCostUsd = round2(
+    nonFreeRows.filter(r => r.logTier === 'basic').reduce((s, r) => s + r.dailyCostUsd, 0),
+  )
+  const totalDailyCostUsd = round2(analyticsDailyCostUsd + dataLakeDailyCostUsd + basicDailyCostUsd)
   const totalDailyCostGbp = round2(totalDailyCostUsd * fxRate)
 
   // One source can pay both interactive retention and a lake tail, so the
@@ -299,8 +312,10 @@ export function summariseIngestion(
     freeGbPerDay,
     analyticsGbPerDay,
     dataLakeGbPerDay,
+    basicGbPerDay,
     analyticsDailyCostUsd,
     dataLakeDailyCostUsd,
+    basicDailyCostUsd,
     totalDailyCostUsd,
     totalDailyCostGbp,
     retentionMonthlyCostUsd,

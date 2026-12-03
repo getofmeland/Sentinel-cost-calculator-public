@@ -155,6 +155,8 @@ export function TierPlacementTab({
                       dailyCostDisplay = 'Free'
                     } else if (currentTier === 'data-lake') {
                       dailyCostDisplay = fmtCurrency(row.gbPerDay * pricing.dataLakeRateUsd, displayCurrency, fxRate, eurRate, 2)
+                    } else if (currentTier === 'basic') {
+                      dailyCostDisplay = fmtCurrency(row.gbPerDay * pricing.basicLogsRateUsd, displayCurrency, fxRate, eurRate, 2)
                     } else if (isocSelected && ISOC_INCLUDED_ANALYTICS_SOURCE_IDS.has(row.source.id)) {
                       dailyCostDisplay = 'Included'
                     } else if (isocSelected) {
@@ -192,15 +194,16 @@ export function TierPlacementTab({
                                 aria-label={`Tier for ${row.source.label}`}
                                 className="flex rounded border border-white/15 overflow-hidden text-xs w-fit"
                               >
-                                {(['analytics', 'data-lake'] as LogTierKey[]).map(tier => {
+                                {(['analytics', 'basic', 'data-lake'] as LogTierKey[]).map(tier => {
                                   const isActive = currentTier === tier
+                                  const tierLabel = tier === 'analytics' ? 'Analytics' : tier === 'basic' ? 'Basic' : 'Data Lake'
                                   return (
                                     <button
                                       key={tier}
                                       type="button"
                                       onClick={() => onLogTierChange(row.source.id, tier)}
                                       aria-pressed={isActive}
-                                      aria-label={`Set ${row.source.label} to ${tier === 'analytics' ? 'Analytics' : 'Data Lake'}`}
+                                      aria-label={`Set ${row.source.label} to ${tierLabel}`}
                                       className={[
                                         'px-2.5 py-1 border-r border-white/15 last:border-r-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:z-10 focus-visible:ring-primary focus-visible:ring-offset-1',
                                         isActive
@@ -208,7 +211,7 @@ export function TierPlacementTab({
                                           : 'bg-surface text-light/60 hover:bg-white/5',
                                       ].join(' ')}
                                     >
-                                      <span aria-hidden="true">{tier === 'analytics' ? 'Analytics' : 'Data Lake'}</span>
+                                      <span aria-hidden="true">{tierLabel}</span>
                                     </button>
                                   )
                                 })}

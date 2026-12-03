@@ -31,8 +31,8 @@ export function fmtRetentionOption(days: number, freeRetentionDays: number): str
 
 /** What a source keeps when the user has not chosen. Lake-only tables have no Analytics period. */
 export function defaultRetentionSetting(tier: LogTierKey): RetentionSetting {
-  if (tier === 'data-lake') {
-    return { analyticsDays: 0, totalDays: defaultSelectedRetentionDays('data-lake') }
+  if (tier === 'data-lake' || tier === 'basic') {
+    return { analyticsDays: 0, totalDays: defaultSelectedRetentionDays(tier) }
   }
   const days = defaultSelectedRetentionDays('analytics')
   return { analyticsDays: days, totalDays: days }
@@ -47,7 +47,7 @@ export function resolveRetention(
   tier: LogTierKey,
 ): RetentionSetting {
   const fallback = defaultRetentionSetting(tier)
-  if (!stored) return fallback
+  if (!stored || tier === 'basic') return tier === 'basic' ? defaultRetentionSetting('basic') : fallback
   if (tier === 'data-lake') {
     const totalDays = clampRetentionDays(stored.totalDays)
     return { analyticsDays: 0, totalDays: totalDays > 0 ? totalDays : fallback.totalDays }
@@ -103,6 +103,7 @@ export function optionsIncluding(options: readonly number[], current: number): n
 
 /** Total retention options that are at least the interactive period. */
 export function totalRetentionOptions(analyticsDays: number, tier: LogTierKey): number[] {
+  if (tier === 'basic') return [...getTierDefinition('basic').retentionOptions]
   const base = tier === 'data-lake'
     ? getTierDefinition('data-lake').retentionOptions
     : DATA_LAKE_MIRROR_RETENTION_OPTIONS

@@ -256,6 +256,13 @@ export const DATA_LAKE_RETENTION_RATE_USD_PER_GB_PER_MONTH = 0.024
 export const BASIC_LOGS_RATE_USD_PER_GB = 1.13
 
 /**
+ * Basic interactive retention is the included 30 days. This estimate does not
+ * add a further retention meter; queries on Basic are billed per GB scanned
+ * and are not included in the ingestion price.
+ */
+export const BASIC_LOGS_EXTENDED_RETENTION_RATE_USD_PER_GB_PER_MONTH = 0
+
+/**
  * Meter: Sentinel / "Classic Auxiliary Logs Analysis".
  * Microsoft now labels this plan "Auxiliary / Lake" in the portal — lake-only
  * ingestion reports under it — while the API value remains "Auxiliary".
