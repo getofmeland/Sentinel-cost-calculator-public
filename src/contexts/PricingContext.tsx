@@ -53,6 +53,7 @@ export function PricingProvider({ children }: { children: React.ReactNode }) {
   // Once the user edits a rate by hand their value wins, and a later live
   // fetch must not silently overwrite it.
   const [fxOverridden, setFxOverridden] = useState(false)
+  const fxOverriddenRef = useRef(false)
   const [defenderIsocRateNote, setDefenderIsocRateNote] = useState<string | null>(null)
   const [analyticsRetentionRateNote, setAnalyticsRetentionRateNote] = useState<string | null>(null)
   // Drops a result that belongs to an earlier region change or a Strict Mode
@@ -61,6 +62,10 @@ export function PricingProvider({ children }: { children: React.ReactNode }) {
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isocMisses = useRef(new Map<string, RateMiss>())
   const retentionMisses = useRef(new Map<string, RateMiss>())
+  // Set when Microsoft's own GBP or EUR list supplied the display rate, so a
+  // later ECB response does not replace it. ECB remains the fallback for a
+  // currency the retail API did not return.
+  const retailFxApplied = useRef(false)
 
   const loadPricing = useCallback(async (arm: string) => {
     const generation = ++loadGeneration.current
@@ -94,6 +99,12 @@ export function PricingProvider({ children }: { children: React.ReactNode }) {
       const retentionDecided = noteFor(result.analyticsRetentionLookup, retentionMisses.current)
       setDefenderIsocRateNote(isocDecided.note)
       setAnalyticsRetentionRateNote(retentionDecided.note)
+      if (!fxOverriddenRef.current && (result.microsoftFx.gbp || result.microsoftFx.eur)) {
+        if (result.microsoftFx.gbp) setFxRate(result.microsoftFx.gbp)
+        if (result.microsoftFx.eur) setEurRate(result.microsoftFx.eur)
+        retailFxApplied.current = true
+        setFxIsLive(true)
+      }
 
       const retrying = isocDecided.retry || retentionDecided.retry
       if (retryTimer.current) clearTimeout(retryTimer.current)
@@ -127,7 +138,7 @@ export function PricingProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false
     fetchFxRates().then(rates => {
-      if (cancelled || fxOverridden) return
+      if (cancelled || fxOverridden || retailFxApplied.current) return
       setFxRate(rates.gbp)
       setEurRate(rates.eur)
       setFxIsLive(rates.isLive)
@@ -145,12 +156,14 @@ export function PricingProvider({ children }: { children: React.ReactNode }) {
 
   function handleFxRateChange(rate: number) {
     setFxRate(rate)
+    fxOverriddenRef.current = true
     setFxOverridden(true)
     setFxIsLive(false)
   }
 
   function handleEurRateChange(rate: number) {
     setEurRate(rate)
+    fxOverriddenRef.current = true
     setFxOverridden(true)
     setFxIsLive(false)
   }

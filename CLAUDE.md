@@ -80,7 +80,7 @@ none.
 
 ## Conventions
 - UK English in all user-facing text
-- Currency displays in GBP, USD, or EUR (user-selectable); the retail API returns USD
+- Currency displays in GBP, USD, or EUR (user-selectable); the retail API returns USD by default and Microsoft's own GBP and EUR prices when `currencyCode` is set. Use those; use ECB rates only for other display currencies.
 - Pricing data in `src/data/`, calculations in `src/utils/`, UI in `src/components/`
 - Accessibility: `text-light/40` and below fail WCAG AA on these backgrounds — use
   `/60` or higher for anything conveying information. The brand purple and pink both

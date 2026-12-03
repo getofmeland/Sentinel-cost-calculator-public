@@ -1,0 +1,33 @@
+{
+  "BillingCurrency": "GBP",
+  "Items": [
+    {
+      "currencyCode": "GBP",
+      "tierMinimumUnits": 0,
+      "retailPrice": 4.1023,
+      "unitPrice": 4.1023,
+      "armRegionName": "uksouth",
+      "meterName": "Pay-as-you-go Analysis",
+      "productName": "Sentinel",
+      "skuName": "Pay-as-you-go",
+      "serviceName": "Sentinel",
+      "unitOfMeasure": "1 GB",
+      "type": "Consumption",
+      "priceType": "Consumption"
+    },
+    {
+      "currencyCode": "GBP",
+      "tierMinimumUnits": 0,
+      "retailPrice": 2.196,
+      "unitPrice": 2.196,
+      "armRegionName": "uksouth",
+      "meterName": "Pay As You Go Analysis",
+      "productName": "Microsoft Defender ISOC",
+      "skuName": "Pay As You Go",
+      "serviceName": "Microsoft Defender",
+      "unitOfMeasure": "1 GB",
+      "type": "Consumption",
+      "priceType": "Consumption"
+    }
+  ]
+}

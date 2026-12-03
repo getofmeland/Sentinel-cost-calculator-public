@@ -14,10 +14,12 @@
 // This file is the only place a rate literal may appear. Everything else
 // imports from here.
 
-// Fallback exchange rates, used when the live FX fetch is unavailable.
+// Fallback when neither Microsoft's own currency list nor the ECB feed is
+// available. These are the ratios implied by the UK South retail prices
+// (GBP 4.1023 / USD 5.38 and EUR 4.9041 / USD 5.38), not a market mid-rate.
 // The user can override either from the UI.
-export const EXCHANGE_RATE_USD_TO_GBP = 0.7425
-export const EXCHANGE_RATE_USD_TO_EUR = 0.8657
+export const EXCHANGE_RATE_USD_TO_GBP = 0.7625
+export const EXCHANGE_RATE_USD_TO_EUR = 0.9115
 
 // ─── Pay-As-You-Go ───────────────────────────────────────────────────────────
 

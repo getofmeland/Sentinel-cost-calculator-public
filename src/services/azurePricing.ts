@@ -119,7 +119,10 @@ interface CacheEntry {
   analyticsRetentionRateIsFallback: boolean
   defenderIsocLookup: Exclude<OptionalMeterLookup, 'cached'>
   analyticsRetentionLookup: Exclude<OptionalMeterLookup, 'cached'>
+  microsoftFx: { gbp: number | null; eur: number | null }
 }
+
+const NO_MICROSOFT_FX = { gbp: null, eur: null }
 
 const cache = new Map<string, CacheEntry>()
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000 // 24h
@@ -159,9 +162,16 @@ export interface AzurePriceItem {
 /** Cap on pages followed, so a malformed NextPageLink chain cannot loop forever */
 const MAX_PAGES = 10
 
-async function fetchAll(filter: string, signal: AbortSignal): Promise<AzurePriceItem[]> {
+async function fetchAll(
+  filter: string,
+  signal: AbortSignal,
+  currency?: 'GBP' | 'EUR',
+): Promise<AzurePriceItem[]> {
   const items: AzurePriceItem[] = []
+  // currencyCode is a query parameter, not part of the OData filter. USD is the
+  // API default. GBP and EUR are Microsoft's own lists, not an ECB conversion.
   let query = `$filter=${encodeURIComponent(filter)}&$top=100`
+  if (currency) query += `&currencyCode='${currency}'`
 
   for (let page = 0; page < MAX_PAGES; page++) {
     const result = await fetchPage(query, signal)
@@ -181,9 +191,10 @@ async function fetchAll(filter: string, signal: AbortSignal): Promise<AzurePrice
 async function fetchOptional(
   filter: string,
   signal: AbortSignal,
+  currency?: 'GBP' | 'EUR',
 ): Promise<{ ok: true; items: AzurePriceItem[] } | { ok: false }> {
   try {
-    return { ok: true, items: await fetchAll(filter, signal) }
+    return { ok: true, items: await fetchAll(filter, signal, currency) }
   } catch (err) {
     console.warn('[azurePricing] Optional price query failed:', err)
     return { ok: false }
@@ -355,6 +366,12 @@ export interface FetchResult {
   analyticsRetentionLookup: OptionalMeterLookup
   /** True when this result was served from the in-memory cache, not a new retail query. */
   fromCache: boolean
+  /**
+   * USD to GBP/EUR implied by Microsoft's own retail prices for the same meter.
+   * Null when that currency list could not be read. ECB rates are only for
+   * currencies this does not cover.
+   */
+  microsoftFx: { gbp: number | null; eur: number | null }
 }
 
 export async function fetchSentinelPricing(region: string): Promise<FetchResult> {
@@ -373,6 +390,7 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
         defenderIsocLookup: cached.defenderIsocLookup,
         analyticsRetentionLookup: cached.analyticsRetentionLookup,
         fromCache: true,
+        microsoftFx: cached.microsoftFx,
       }
     }
   }
@@ -393,11 +411,10 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
     //     (serviceName 'Microsoft Defender')
     //   - Analytics interactive retention is serviceName 'Log Analytics'
     // Either failing leaves that one rate on the static UK South fallback.
-    const [items, isocItems, retentionItems] = await Promise.all([
-      fetchAll(
-        `serviceName eq 'Sentinel' and priceType eq 'Consumption' and armRegionName eq '${region}'`,
-        controller.signal,
-      ),
+    const sentinelFilter =
+      `serviceName eq 'Sentinel' and priceType eq 'Consumption' and armRegionName eq '${region}'`
+    const [items, isocItems, retentionItems, gbpItems, eurItems] = await Promise.all([
+      fetchAll(sentinelFilter, controller.signal),
       fetchOptional(
         `productName eq 'Microsoft Defender ISOC' and priceType eq 'Consumption' and armRegionName eq '${region}'`,
         controller.signal,
@@ -406,6 +423,8 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
         `serviceName eq 'Log Analytics' and priceType eq 'Consumption' and meterName eq 'Analytics Logs Data Retention' and armRegionName eq '${region}'`,
         controller.signal,
       ),
+      fetchOptional(sentinelFilter, controller.signal, 'GBP'),
+      fetchOptional(sentinelFilter, controller.signal, 'EUR'),
     ])
 
     const paygRate = parsePayg(items)
@@ -423,6 +442,7 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
         analyticsRetentionRateIsFallback: true,
         defenderIsocLookup: 'unavailable',
         analyticsRetentionLookup: 'unavailable',
+        microsoftFx: NO_MICROSOFT_FX,
       }
       cache.set(region, entry)
       return {
@@ -434,6 +454,7 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
         defenderIsocLookup: 'unavailable',
         analyticsRetentionLookup: 'unavailable',
         fromCache: false,
+        microsoftFx: NO_MICROSOFT_FX,
       }
     }
 
@@ -443,6 +464,12 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
     const retentionRate = retention.rate
     const defenderIsocRateIsFallback = isoc.lookup !== 'live'
     const analyticsRetentionRateIsFallback = retention.lookup !== 'live'
+    const gbpPayg = gbpItems.ok ? parsePayg(gbpItems.items) : null
+    const eurPayg = eurItems.ok ? parsePayg(eurItems.items) : null
+    const microsoftFx = {
+      gbp: paygRate && gbpPayg ? gbpPayg / paygRate : null,
+      eur: paygRate && eurPayg ? eurPayg / paygRate : null,
+    }
 
     const bundle: PricingBundle = {
       paygRateUsd: paygRate ?? STATIC_PRICING_BUNDLE.paygRateUsd,
@@ -483,6 +510,7 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
       analyticsRetentionRateIsFallback,
       defenderIsocLookup: isoc.lookup,
       analyticsRetentionLookup: retention.lookup,
+      microsoftFx,
     }
     cache.set(region, entry)
     return {
@@ -494,6 +522,7 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
       defenderIsocLookup: isoc.lookup,
       analyticsRetentionLookup: retention.lookup,
       fromCache: false,
+      microsoftFx,
     }
   } catch (err) {
     console.warn(`[azurePricing] Failed to fetch pricing for '${region}':`, err)
@@ -508,6 +537,7 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
       analyticsRetentionRateIsFallback: true,
       defenderIsocLookup: 'unavailable',
       analyticsRetentionLookup: 'unavailable',
+      microsoftFx: NO_MICROSOFT_FX,
     }
     cache.set(region, entry)
     return {
@@ -519,6 +549,7 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
       defenderIsocLookup: 'unavailable',
       analyticsRetentionLookup: 'unavailable',
       fromCache: false,
+      microsoftFx: NO_MICROSOFT_FX,
     }
   } finally {
     clearTimeout(timeout)

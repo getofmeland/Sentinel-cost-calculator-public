@@ -1,5 +1,5 @@
 import { IngestionSummary } from '../utils/ingestion'
-import { fmtCurrency } from '../utils/currency'
+import { fmtCurrency, fmtRate } from '../utils/currency'
 import { usePricing } from '../contexts/PricingContext'
 import { splitIsocAnalyticsGb } from '../utils/tiers'
 import { getTierDefinition } from '../data/logTiers'
@@ -22,7 +22,7 @@ export function IngestionSummaryBar({ summary, analyticsBilling = 'classic' }: I
   }
 
   const dataLakeRateConverted = fmtCurrency(pricing.dataLakeRateUsd, displayCurrency, fxRate, eurRate, 2)
-  const isocRateConverted = fmtCurrency(pricing.defenderIsocRateUsd, displayCurrency, fxRate, eurRate, 2)
+  const isocRateConverted = fmtRate(pricing.defenderIsocRateUsd, displayCurrency, fxRate, eurRate)
   const lakeFreeDays = getTierDefinition('data-lake').freeRetentionDays
   const lakeRetentionLabel = lakeFreeDays > 0
     ? `${lakeFreeDays}-day free retention`

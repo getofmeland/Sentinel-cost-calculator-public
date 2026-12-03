@@ -1,5 +1,5 @@
 import { TierOption } from '../utils/tiers'
-import { fmtCurrency } from '../utils/currency'
+import { fmtCurrency, fmtRate } from '../utils/currency'
 import { usePricing } from '../contexts/PricingContext'
 
 interface Props {
@@ -102,8 +102,8 @@ export function TierTable({ options, billableGbPerDay }: Props) {
                 </td>
                 <td className={`px-4 py-3 text-right font-mono ${isRec ? 'text-white/80' : 'text-light/60'}`}>
                   {opt.isPayg
-                    ? fmt(pricing.paygRateUsd)
-                    : fmt(opt.tier!.effectiveRateUsd)}
+                    ? fmtRate(pricing.paygRateUsd, displayCurrency, fxRate, eurRate)
+                    : fmtRate(opt.tier!.effectiveRateUsd, displayCurrency, fxRate, eurRate)}
                 </td>
                 <td className={`px-4 py-3 text-right font-mono ${isRec ? 'text-white' : 'text-light/70'}`}>
                   {fmt(opt.dailyCostUsd)}

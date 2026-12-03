@@ -24,6 +24,21 @@ export function fmtBoth(usd: number, decimals = 2, fxRate = EXCHANGE_RATE_USD_TO
  * @param fxRateEur - USD→EUR exchange rate; defaults to the constant in pricing.ts
  * @param decimals - Number of decimal places
  */
+/**
+ * A per-GB list rate. Four decimal places, with trailing zeros removed, so
+ * Microsoft's own GBP prices show as £4.1023 and £2.196 rather than £4.10.
+ */
+export function fmtRate(
+  usd: number,
+  currency: CurrencyCode,
+  fxRateGbp = EXCHANGE_RATE_USD_TO_GBP,
+  fxRateEur = EXCHANGE_RATE_USD_TO_EUR,
+): string {
+  return fmtCurrency(usd, currency, fxRateGbp, fxRateEur, 4)
+    .replace(/(\.\d*[1-9])0+$/, '$1')
+    .replace(/\.0+$/, '')
+}
+
 export function fmtCurrency(
   usd: number,
   currency: CurrencyCode,
