@@ -1,6 +1,7 @@
 import { computeTierOptions, defenderIsocMonthlyUsd, isocSavingVersusClassicMonthly, promoTierSignupOpen } from '../utils/tiers'
 import { BILLING_RULES, DAYS_PER_MONTH, STATIC_PRICING_BUNDLE, type AnalyticsBillingMode } from '../data/pricing'
-import { isocBillingAllowed, type M365Licence } from '../data/licenceBenefits'
+import { ISOC_ELIGIBLE_LICENCES_LABEL, isocBillingAllowed, type M365Licence } from '../data/licenceBenefits'
+import { IsocTerms } from './IsocTerms'
 import { usePricing } from '../contexts/PricingContext'
 import { TierTable } from './TierTable'
 import { BreakevenChart } from './BreakevenChart'
@@ -117,9 +118,10 @@ export function TierComparison({
         </div>
         <p className="text-xs text-light/60 mt-3 leading-relaxed">
           {isocEligible
-            ? `Existing Sentinel customers with Microsoft 365 E5 or E7 can opt in from ${formatUkDate(BILLING_RULES.defenderIsocOptInDate)}. The announcement also names Microsoft Defender Suite, which this calculator does not model as its own licence. ${isocIncludedGbPerDay.toFixed(2)} GB/day of listed Defender for Endpoint (including server Device* telemetry), Identity and Office 365 data is left off the charge. Entra ID stays on the paid meter: the billing page lists sign-in and Graph API audit tables, but this source also models non-interactive sign-ins, managed-identity sign-ins and directory audit logs, which that list does not name. Defender for Cloud Apps stays on the paid meter for the same reason: it mixes included CloudAppEvents with unlisted Shadow IT discovery. There is no published split of either source, so keeping them on the meter makes the total an upper bound.`
-            : `Existing Sentinel customers can opt into Defender ISOC from ${formatUkDate(BILLING_RULES.defenderIsocOptInDate)} with Microsoft 365 E5 or E7. Select one of those licences to use this rate.`}
+            ? `${ISOC_ELIGIBLE_LICENCES_LABEL} customers can use Defender ISOC. ${isocIncludedGbPerDay.toFixed(2)} GB/day of listed Defender for Endpoint (including server Device* telemetry), Identity and Office 365 data is left off the charge. Entra ID stays on the paid meter: the billing page lists sign-in and Graph API audit tables, but this source also models non-interactive sign-ins, managed-identity sign-ins and directory audit logs, which that list does not name. Defender for Cloud Apps stays on the paid meter for the same reason: it mixes included CloudAppEvents with unlisted Shadow IT discovery. There is no published split of either source, so keeping them on the meter makes the total an upper bound.`
+            : `Defender ISOC needs ${ISOC_ELIGIBLE_LICENCES_LABEL}. Select one of those licences to compare it.`}
         </p>
+        {isocEligible && <IsocTerms />}
       </fieldset>
 
       <TierTable options={options} billableGbPerDay={analyticsGbPerDay} />

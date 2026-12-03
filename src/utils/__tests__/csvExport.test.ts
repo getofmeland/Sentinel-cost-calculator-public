@@ -3,7 +3,9 @@ import { describe, it, expect } from 'vitest'
 
 import { buildEstimateCsv, csvField, toCsv } from '../csvExport'
 import type { IngestionSummary } from '../ingestion'
-import { DAYS_PER_MONTH } from '../../data/pricing'
+import { DAYS_PER_MONTH, STATIC_PRICING_BUNDLE } from '../../data/pricing'
+import { computeIsocMonthly } from '../isoc'
+import type { SourceEstimateRow } from '../ingestion'
 
 describe('csvField', () => {
   it('leaves an ordinary value untouched', () => {
@@ -99,7 +101,63 @@ describe('buildEstimateCsv', () => {
     expect(csv).toContain('No (free)')
     expect(csv).toContain('Licensed seats,400')
     expect(csv).toContain((6 * 2.88 * DAYS_PER_MONTH).toFixed(2))
-    expect(csv).toContain((1.5 * DAYS_PER_MONTH).toFixed(2))
+    expect(csv).toContain((8 * STATIC_PRICING_BUNDLE.isoc.dataLakeIngestionUsdPerGb * DAYS_PER_MONTH).toFixed(2))
+    expect(csv).not.toContain((1.5 * DAYS_PER_MONTH).toFixed(2))
+  })
+
+  it('prices ISOC retention and lake on the ISOC list so the rows add up to the headline total', () => {
+    const rows = [
+      {
+        source: { id: 'mde', label: 'Defender for Endpoint', isFree: false },
+        gbPerDay: 30,
+        logTier: 'analytics' as const,
+        dailyCostUsd: 161.4,
+        retentionStrategy: 'data-lake-mirror' as const,
+        retentionDays: 365,
+        // Deliberately wrong classic figure, so the test fails if ISOC is not used.
+        retentionMonthlyCostUsd: 99,
+      },
+      {
+        source: { id: 'nsg-flow', label: 'NSG flow', isFree: false },
+        gbPerDay: 6,
+        logTier: 'data-lake' as const,
+        dailyCostUsd: 6 * 0.1875,
+        retentionStrategy: 'data-lake-mirror' as const,
+        retentionDays: 180,
+        retentionMonthlyCostUsd: 99,
+      },
+    ] as unknown as SourceEstimateRow[]
+    const isoc = computeIsocMonthly(rows, STATIC_PRICING_BUNDLE)
+    const csv = buildEstimateCsv({
+      ...base,
+      summary: {
+        rows,
+        totalGbPerDay: 36,
+        freeGbPerDay: 0,
+        analyticsGbPerDay: 30,
+        dataLakeGbPerDay: 6,
+      } as unknown as IngestionSummary,
+      analyticsBilling: 'defender-isoc',
+      defenderIsocRateUsd: STATIC_PRICING_BUNDLE.defenderIsocRateUsd,
+      pricing: STATIC_PRICING_BUNDLE,
+      optimisedMonthlyUsd: isoc.totalExComputeUsd,
+    })
+
+    const bySource: Record<string, { ingestion: number; retention: number }> = {}
+    for (const line of csv.split('\r\n')) {
+      const parts = line.split(',')
+      if (parts.length === 7 && parts[0] !== 'Source') {
+        bySource[parts[0]] = { ingestion: Number(parts[4]), retention: Number(parts[6]) }
+      }
+    }
+    expect(bySource['Defender for Endpoint']).toEqual({ ingestion: 0, retention: 33 })
+    expect(bySource['NSG flow'].ingestion).toBeCloseTo(6 * 0.18 * DAYS_PER_MONTH, 2)
+    expect(bySource['NSG flow'].retention).toBeCloseTo((6 / 6) * 180 * 0.024, 2)
+    const rowSum = Object.values(bySource).reduce((s, r) => s + r.ingestion + r.retention, 0)
+    const headline = csv.split('\r\n').find(l => l.startsWith('Defender ISOC (additional data only),'))
+    expect(headline).toBe(`Defender ISOC (additional data only),${isoc.totalExComputeUsd.toFixed(2)}`)
+    expect(rowSum).toBeCloseTo(isoc.totalExComputeUsd, 2)
+    expect(csv).not.toContain(',99.00')
   })
 
   it('still names Defender ISOC when the rate was not supplied', () => {

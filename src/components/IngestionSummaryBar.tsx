@@ -5,6 +5,7 @@ import { splitIsocAnalyticsGb } from '../utils/tiers'
 import { getTierDefinition } from '../data/logTiers'
 import { BILLING_RULES, type AnalyticsBillingMode } from '../data/pricing'
 import { formatUkDate } from '../utils/dates'
+import { ISOC_ELIGIBLE_LICENCES_LABEL } from '../data/licenceBenefits'
 
 interface IngestionSummaryBarProps {
   summary: IngestionSummary
@@ -91,7 +92,7 @@ export function IngestionSummaryBar({ summary, analyticsBilling = 'classic' }: I
             </p>
           )}
           <p className="text-[11px] text-light/60 mt-1 leading-snug">
-            Existing Sentinel customers with Microsoft 365 E5 or E7 can opt in from {formatUkDate(BILLING_RULES.defenderIsocOptInDate)}.
+            {ISOC_ELIGIBLE_LICENCES_LABEL} customers can use Defender ISOC; existing Sentinel customers can opt in from {formatUkDate(BILLING_RULES.defenderIsocOptInDate)}.
             Listed Defender for Endpoint, Identity and Office 365 data is not on this meter.
             CloudAppEvents are on Microsoft&apos;s included list, but Defender for Cloud Apps stays on the meter because this source also models unlisted Shadow IT discovery.
             Entra ID stays on the meter too: the included list names sign-in and Graph API audit tables, and this source also models directory audit and other sign-in tables that list does not name.

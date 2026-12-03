@@ -1,7 +1,16 @@
-import { IngestionSummary } from './ingestion'
+import { IngestionSummary, SourceEstimateRow } from './ingestion'
 import { CurrencyCode } from './currency'
-import { DAYS_PER_MONTH, ISOC_INCLUDED_ANALYTICS_SOURCE_IDS, type AnalyticsBillingMode } from '../data/pricing'
+import {
+  DAYS_PER_MONTH,
+  ISOC_INCLUDED_ANALYTICS_SOURCE_IDS,
+  STATIC_ISOC_RATES,
+  type AnalyticsBillingMode,
+  type IsocRates,
+  type PricingBundle,
+} from '../data/pricing'
 import type { ComputeCostBreakdown } from './compute'
+import type { LogTierKey } from '../data/logTiers'
+import { isocRetentionSetting, isocRetentionUsd } from './isoc'
 
 /**
  * Escape a CSV field. Quotes anything containing a delimiter, quote or newline,
@@ -36,12 +45,45 @@ export interface CsvExportOptions {
   analyticsBilling?: AnalyticsBillingMode
   /** Flat ISOC rate, used to reprice additional Analytics rows when that mode is selected */
   defenderIsocRateUsd?: number
+  /**
+   * Live or static price bundle. Under ISOC, retention and Data Lake rows are
+   * priced from bundle.isoc so the per-source lines add up to the headline total.
+   */
+  pricing?: PricingBundle
   /** Null when the estimate assumes every user is licensed */
   licensedSeats?: number | null
   userCount: number
   region: string
   /** Opt-in data lake compute; omitted from the export when nothing is enabled */
   compute?: ComputeCostBreakdown
+}
+
+
+/** ISOC ingestion and retention for one estimate row, on the ISOC price list. */
+export function isocCsvRowCosts(
+  row: SourceEstimateRow,
+  isocRateUsd: number,
+  rates: IsocRates,
+): { ingestionUsd: number; retentionUsd: number } {
+  if (row.source.isFree) return { ingestionUsd: 0, retentionUsd: 0 }
+  const logTier = row.logTier as LogTierKey
+  const included = logTier === 'analytics' && ISOC_INCLUDED_ANALYTICS_SOURCE_IDS.has(row.source.id)
+  const setting = isocRetentionSetting(
+    row.retentionDays,
+    logTier,
+    row.retentionStrategy ?? 'data-lake-mirror',
+  )
+  const retentionUsd = isocRetentionUsd(row.gbPerDay, setting, included, rates)
+  if (logTier === 'data-lake') {
+    return {
+      ingestionUsd: row.gbPerDay * rates.dataLakeIngestionUsdPerGb * DAYS_PER_MONTH,
+      retentionUsd,
+    }
+  }
+  return {
+    ingestionUsd: included ? 0 : row.gbPerDay * isocRateUsd * DAYS_PER_MONTH,
+    retentionUsd,
+  }
 }
 
 /**
@@ -52,7 +94,8 @@ export interface CsvExportOptions {
 export function buildEstimateCsv(o: CsvExportOptions): string {
   const money = (usd: number) => (usd * o.fxRate).toFixed(2)
   const isocSelected = o.analyticsBilling === 'defender-isoc'
-  const isocRate = o.defenderIsocRateUsd
+  const isocRate = o.defenderIsocRateUsd ?? o.pricing?.defenderIsocRateUsd
+  const isocRates = o.pricing?.isoc ?? STATIC_ISOC_RATES
 
   const rows: Array<Array<string | number>> = [
     ['Microsoft Sentinel cost estimate'],
@@ -70,11 +113,16 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
   for (const row of o.summary.rows) {
     const included = isocSelected && row.logTier === 'analytics' && !row.source.isFree
       && ISOC_INCLUDED_ANALYTICS_SOURCE_IDS.has(row.source.id)
+    const pricedOnIsoc = isocSelected && isocRate !== undefined
+    const isocCosts = pricedOnIsoc
+      ? isocCsvRowCosts(row, isocRate, isocRates)
+      : null
     const ingestionUsd = included
       ? 0
-      : isocSelected && isocRate !== undefined && row.logTier === 'analytics' && !row.source.isFree
-        ? row.gbPerDay * isocRate * DAYS_PER_MONTH
+      : isocCosts
+        ? isocCosts.ingestionUsd
         : row.dailyCostUsd * DAYS_PER_MONTH
+    const retentionUsd = isocCosts ? isocCosts.retentionUsd : row.retentionMonthlyCostUsd
     rows.push([
       row.source.label,
       row.logTier === 'data-lake' ? 'Data Lake' : 'Analytics',
@@ -82,7 +130,7 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
       row.source.isFree ? 'No (free)' : included ? 'Included with ISOC' : 'Yes',
       money(ingestionUsd),
       row.retentionDays,
-      money(row.retentionMonthlyCostUsd),
+      money(retentionUsd),
     ])
   }
 
@@ -119,7 +167,7 @@ export function buildEstimateCsv(o: CsvExportOptions): string {
   if (isocSelected) {
     rows.push(['Note', isocRate === undefined
       ? 'Defender ISOC was selected but no ISOC rate was supplied. Listed Defender for Endpoint, Identity and Office 365 rows are still zero. Entra ID and other Analytics rows stay on classic rates. The scenario total is the ISOC total, not a commitment tier.'
-      : 'Listed Defender for Endpoint, Identity and Office 365 rows are included with ISOC. Entra ID stays on the paid meter because this source also models directory audit and sign-in tables the included list does not name. Defender for Cloud Apps stays on the paid meter because it also models unlisted Shadow IT discovery. Other additional Analytics rows use the ISOC rate. Data Lake rows stay on the Data Lake rate. Licence grants are not applied to the ISOC total. Keeping the unsplit sources on the meter makes the total an upper bound.'])
+      : 'Listed Defender for Endpoint, Identity and Office 365 rows are included with ISOC. Entra ID stays on the paid meter because this source also models directory audit and sign-in tables the included list does not name. Defender for Cloud Apps stays on the paid meter because it also models unlisted Shadow IT discovery. Other additional Analytics rows use the ISOC rate. Retention and Data Lake rows use the ISOC price list. Licence grants are not applied to the ISOC total. Keeping the unsplit sources on the meter makes the total an upper bound.'])
   }
 
   return toCsv(rows)

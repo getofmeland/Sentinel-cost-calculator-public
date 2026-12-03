@@ -1,4 +1,4 @@
-import { CommitmentTier, PricingBundle, STATIC_PRICING_BUNDLE } from '../data/pricing'
+import { CommitmentTier, IsocRates, PricingBundle, STATIC_ISOC_RATES, STATIC_PRICING_BUNDLE } from '../data/pricing'
 
 export interface AzureRegion {
   arm: string
@@ -222,6 +222,7 @@ const METERS = {
   // The hyphenation is the only thing that stops one parser reading the other.
   isocPayg: 'Pay As You Go Analysis',
   analyticsRetention: 'Analytics Logs Data Retention',
+  isocDefenderExtendedRetention: 'Defender Extended Retention Analysis',
 } as const
 
 function priceOf(items: AzurePriceItem[], meterName: string): number | null {
@@ -291,6 +292,34 @@ export function parseAnalyticsRetention(items: AzurePriceItem[]): number | null 
     i => i.meterName === METERS.analyticsRetention && i.productName !== 'Microsoft Defender ISOC',
   )
   return item ? item.retailPrice : null
+}
+
+/**
+ * The rest of the Defender ISOC price list. Each meter falls back to the UK
+ * South constant on its own, so one missing row does not discard the others.
+ * Only rows on the ISOC product are read: the Sentinel and Log Analytics lists
+ * publish meters with the same names at different prices.
+ * Exported for testing against a recorded API response.
+ */
+export function parseIsocRates(items: AzurePriceItem[]): { rates: IsocRates; complete: boolean } {
+  const isocItems = items.filter(i => i.productName === 'Microsoft Defender ISOC')
+  const extended = priceOf(isocItems, METERS.isocDefenderExtendedRetention)
+  const retention = priceOf(isocItems, METERS.analyticsRetention)
+  const lakeIngestion = priceOf(isocItems, METERS.lakeIngestion)
+  const processing = priceOf(isocItems, METERS.lakeProcessing)
+  const storage = priceOf(isocItems, METERS.lakeStorage)
+  const query = priceOf(isocItems, METERS.lakeQuery)
+  const lakeTotal = lakeIngestion !== null && processing !== null ? lakeIngestion + processing : null
+  return {
+    rates: {
+      defenderExtendedRetentionUsdPerGb: extended ?? STATIC_ISOC_RATES.defenderExtendedRetentionUsdPerGb,
+      analyticsRetentionUsdPerGbMonth: retention ?? STATIC_ISOC_RATES.analyticsRetentionUsdPerGbMonth,
+      dataLakeIngestionUsdPerGb: lakeTotal ?? STATIC_ISOC_RATES.dataLakeIngestionUsdPerGb,
+      dataLakeStorageUsdPerGbMonth: storage ?? STATIC_ISOC_RATES.dataLakeStorageUsdPerGbMonth,
+      dataLakeQueryUsdPerGb: query ?? STATIC_ISOC_RATES.dataLakeQueryUsdPerGb,
+    },
+    complete: [extended, retention, lakeTotal, storage, query].every(v => v !== null),
+  }
 }
 
 /** Exported for testing against a recorded API response. */
@@ -436,6 +465,9 @@ export async function fetchSentinelPricing(region: string): Promise<FetchResult>
       auxiliaryLogsRateUsd:
         priceOf(items, METERS.auxiliaryLogs) ?? STATIC_PRICING_BUNDLE.auxiliaryLogsRateUsd,
       defenderIsocRateUsd: isocRate ?? STATIC_PRICING_BUNDLE.defenderIsocRateUsd,
+      // Read from the same ISOC query as the ingestion rate. A failed query
+      // leaves every ISOC meter on its UK South fallback.
+      isoc: isocItems.ok ? parseIsocRates(isocItems.items).rates : STATIC_ISOC_RATES,
     }
 
     // A missing optional meter must not be cached as this region's live price

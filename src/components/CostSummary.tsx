@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { IngestionSummary } from '../utils/ingestion'
-import { TierOption, costAtVolume, defenderIsocMonthlyUsd, splitIsocAnalyticsGb } from '../utils/tiers'
+import { TierOption, costAtVolume } from '../utils/tiers'
+import type { IsocMonthly } from '../utils/isoc'
 import { DAYS_PER_MONTH, type AnalyticsBillingMode } from '../data/pricing'
 import { fmtCurrency } from '../utils/currency'
 import { usePricing } from '../contexts/PricingContext'
@@ -21,6 +22,8 @@ interface Props {
   analyticsBilling: AnalyticsBillingMode
   onAnalyticsBillingChange: (mode: AnalyticsBillingMode) => void
   isocEligible: boolean
+  /** ISOC monthly lines on the ISOC price list, from computeIsocMonthly */
+  isoc: IsocMonthly
 }
 
 function SavingBadge({ pct }: { pct: number }) {
@@ -68,8 +71,9 @@ export function CostSummary({
   analyticsBilling,
   onAnalyticsBillingChange,
   isocEligible,
+  isoc,
 }: Props) {
-  const { fxRate, displayCurrency, eurRate, pricing } = usePricing()
+  const { fxRate, displayCurrency, eurRate } = usePricing()
   const isocSelected = analyticsBilling === 'defender-isoc'
   const tierOptions = commitmentOptions.filter(o => !o.isPayg)
   const recommendedTier = commitmentOptions.find(o => o.isRecommended && !o.isPayg)
@@ -143,10 +147,11 @@ export function CostSummary({
   )
 
   // Defender ISOC prices additional Analytics data only. Listed native Defender
-  // and Entra sources are included in the benefit and are not on this meter.
-  const isocVolume = splitIsocAnalyticsGb(summary.rows)
-  const isocAnalyticsMonthly = defenderIsocMonthlyUsd(isocVolume.paidGbPerDay, pricing.defenderIsocRateUsd)
-  const isocTotal = Math.max(0, isocAnalyticsMonthly + dataLakeMonthly + retentionMonthly + computeMonthly)
+  // sources are included in the benefit and are not on this meter. Entra ID
+  // stays on the paid meter. Retention and lake lines use the ISOC meters, and
+  // included Defender data follows Microsoft's retention rule (see utils/isoc.ts).
+  const isocAnalyticsMonthly = isoc.ingestionUsd
+  const isocTotal = Math.max(0, isoc.totalExComputeUsd + computeMonthly)
   const scenarioAnalyticsMonthly = isocSelected ? isocAnalyticsMonthly : commitmentGrossMonthly
   const scenarioTotal = isocSelected ? isocTotal : commitmentOptimisedTotal
   const scenarioDefenderCredit = isocSelected ? 0 : commitmentDefenderCredit
@@ -257,7 +262,7 @@ export function CostSummary({
               <td className="px-4 py-2.5 text-light/70">Data Lake ingestion</td>
               <CostCell usd={dataLakeMonthly} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
               <CostCell usd={dataLakeMonthly} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
-              <CostCell usd={dataLakeMonthly} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
+              <CostCell usd={isocSelected ? isoc.dataLakeIngestionUsd : dataLakeMonthly} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
             </tr>
 
             {/* Extended retention — three conditional rows */}
@@ -266,7 +271,7 @@ export function CostSummary({
                 <td className="px-4 py-2.5 text-light/70">Analytics extended retention</td>
                 <CostCell usd={summary.analyticsExtendedRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
                 <CostCell usd={summary.analyticsExtendedRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
-                <CostCell usd={summary.analyticsExtendedRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
+                <CostCell usd={isocSelected ? isoc.otherRetentionByKind.analyticsExtended : summary.analyticsExtendedRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
               </tr>
             )}
             {summary.dataLakeMirrorRetentionMonthlyCostUsd > 0 && (
@@ -274,7 +279,7 @@ export function CostSummary({
                 <td className="px-4 py-2.5 text-light/70">Data Lake mirror retention</td>
                 <CostCell usd={summary.dataLakeMirrorRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
                 <CostCell usd={summary.dataLakeMirrorRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
-                <CostCell usd={summary.dataLakeMirrorRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
+                <CostCell usd={isocSelected ? isoc.otherRetentionByKind.dataLakeMirror : summary.dataLakeMirrorRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
               </tr>
             )}
             {summary.dataLakeNativeRetentionMonthlyCostUsd > 0 && (
@@ -282,7 +287,30 @@ export function CostSummary({
                 <td className="px-4 py-2.5 text-light/70">Data Lake long-term retention</td>
                 <CostCell usd={summary.dataLakeNativeRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
                 <CostCell usd={summary.dataLakeNativeRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
-                <CostCell usd={summary.dataLakeNativeRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
+                <CostCell usd={isocSelected ? isoc.otherRetentionByKind.dataLakeNative : summary.dataLakeNativeRetentionMonthlyCostUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
+              </tr>
+            )}
+
+            {/* ISOC bills retention on included Defender data on its own meter. In the
+                classic columns that retention is already inside the rows above. */}
+            {isocSelected && isoc.defenderRetentionUsd > 0 && (
+              <tr>
+                <td className="px-4 py-2.5 text-light/70">
+                  Defender data retention beyond 90 days
+                  {isoc.defenderRetentionByKind.extended > 0 && (
+                    <span className="block text-[10px] text-light/60">
+                      Extending Analytics retention starts at 180 days: one charge per GB, then per GB-month
+                    </span>
+                  )}
+                  {isoc.defenderRetentionByKind.lakeTail > 0 && (
+                    <span className="block text-[10px] text-light/60">
+                      A longer lake total after 90 days interactive is storage only
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-2.5 text-right text-light/60 text-xs">in rows above</td>
+                <td className="px-4 py-2.5 text-right text-light/60 text-xs">in rows above</td>
+                <CostCell usd={isoc.defenderRetentionUsd} fxRate={fxRate} displayCurrency={displayCurrency} eurRate={eurRate} />
               </tr>
             )}
 
@@ -312,6 +340,12 @@ export function CostSummary({
                 Defender for Servers P2
                 {!defenderEnabled && (
                   <span className="ml-1.5 text-[10px] text-light/60">(not enabled)</span>
+                )}
+                {isocSelected && isoc.p2UnconfirmedSavingUsd > 0 && (
+                  <span className="block text-[10px] text-light/60">
+                    Not applied to ISOC: Microsoft hasn't said whether it covers the ISOC meter.
+                    If it does, ISOC falls by {fmt(isoc.p2UnconfirmedSavingUsd)} a month.
+                  </span>
                 )}
               </td>
               <td className="px-4 py-2.5 text-right text-light/60 text-sm">—</td>
@@ -375,8 +409,9 @@ export function CostSummary({
         Licence benefits (the Microsoft 365 data grant and Defender for Servers) are billing credits — all data is still ingested.
         In the PAYG columns they are valued at the PAYG rate; in the commitment column at that tier's discounted rate,
         which is why the credit is smaller there. Each credit is applied once.
-        Defender ISOC is a flat alternative for Analytics ingestion. Those Sentinel credits are left off that column.
-        Data Lake and retention costs are unchanged by commitment tier, Defender ISOC, or licence benefits.
+        Defender ISOC is a flat alternative for additional Analytics ingestion. Those Sentinel credits are left off that column.
+        Under ISOC, retention and data lake use the ISOC price list: extending Analytics retention on included Defender data starts at 180 days, and a longer lake total after 90 days interactive is storage only.
+        Data Lake and retention costs are unchanged by commitment tier or licence benefits.
         Retention shown as a monthly charge; all other costs derived from daily estimates × {DAYS_PER_MONTH} days.
         These are planning estimates based on public list pricing, not a quote.
       </div>

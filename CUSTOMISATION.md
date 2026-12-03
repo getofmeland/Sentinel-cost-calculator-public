@@ -8,7 +8,7 @@ That single file controls everything that changes between deployments.
 ```typescript
 const brand: BrandConfig = {
   name: 'My Company Cost Calculator',
-  tagline: 'Microsoft Sentinel SIEM — Pricing Estimator',
+  tagline: 'Microsoft Sentinel and Defender ISOC cost estimator',
   logoUrl: '/logo.svg',             // Optional: URL to your logo image
   websiteUrl: 'https://example.com', // Optional: wraps name/logo in a link
 

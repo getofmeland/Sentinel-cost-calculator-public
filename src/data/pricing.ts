@@ -88,6 +88,50 @@ export const ISOC_INCLUDED_ANALYTICS_SOURCE_IDS: ReadonlySet<string> = new Set([
   'mdo',
 ])
 
+/**
+ * The rest of the Microsoft Defender ISOC price list: retention, data lake and
+ * Defender extended retention. Ingestion stays on DEFENDER_ISOC_RATE_USD_PER_GB
+ * (bundle field defenderIsocRateUsd) so there is one source for that rate.
+ *
+ * UK South fallbacks, read from the Retail Prices API on 2 December 2026:
+ *   productName eq 'Microsoft Defender ISOC' and armRegionName eq 'uksouth'
+ *
+ * ISOC has its own meters for all of these. Pricing ISOC retention and lake on
+ * the Sentinel and Log Analytics meters overstated them by 4 to 8 per cent, and
+ * Defender extended retention was not modelled at all.
+ */
+export interface IsocRates {
+  /** "Defender Extended Retention Analysis", per GB ingested. Covers the first 180 days. */
+  defenderExtendedRetentionUsdPerGb: number
+  /** "Analytics Logs Data Retention" on the ISOC product, per GB-month */
+  analyticsRetentionUsdPerGbMonth: number
+  /** "Data lake ingestion Data Processed" plus "Data processing Data Processed", per GB */
+  dataLakeIngestionUsdPerGb: number
+  /** "Data lake storage Data Stored", per compressed GB-month */
+  dataLakeStorageUsdPerGbMonth: number
+  /** "Data lake query Data Analyzed", per GB scanned */
+  dataLakeQueryUsdPerGb: number
+}
+
+export const STATIC_ISOC_RATES: IsocRates = {
+  defenderExtendedRetentionUsdPerGb: 1.44,
+  analyticsRetentionUsdPerGbMonth: 0.12,
+  dataLakeIngestionUsdPerGb: 0.06 + 0.12,
+  dataLakeStorageUsdPerGbMonth: 0.024,
+  dataLakeQueryUsdPerGb: 0.006,
+}
+
+/**
+ * Microsoft's minimum extended retention for Defender data under ISOC. One
+ * per-GB charge covers the first 180 days; anything between 90 and 180 days is
+ * billed as 180.
+ * https://learn.microsoft.com/en-us/azure/sentinel/manage-table-tiers-retention-isoc#retention-pricing
+ */
+export const ISOC_DEFENDER_EXTENDED_RETENTION_MIN_DAYS = 180
+
+/** Retention included with ISOC for listed Defender data and for additional data. */
+export const ISOC_INCLUDED_RETENTION_DAYS = 90
+
 /** How the Analytics-plan gigabytes in an estimate are billed. */
 export type AnalyticsBillingMode = 'classic' | 'defender-isoc'
 
@@ -706,6 +750,18 @@ export const BILLING_RULES = {
    * https://techcommunity.microsoft.com/blog/microsoftsentinelblog/ignite-2026-whats-new-in-microsoft-sentinel/4571174
    */
   defenderIsocOptInDate: '2026-11-17',
+  /**
+   * Tenants onboarded to the Sentinel data lake before this date can't opt
+   * into ISOC yet.
+   * https://learn.microsoft.com/en-us/azure/sentinel/transition-existing-sentinel-deployment
+   */
+  isocDataLakeOnboardingCutoffDate: '2026-09-23',
+  /**
+   * From this date, listed Defender data gets 90 days of included retention
+   * under ISOC (preview). The ISOC overview page still mentions 30 days.
+   * https://learn.microsoft.com/en-us/defender-xdr/integrated-security-operations-data-billing-retention
+   */
+  isocIncludedRetentionFromDate: '2026-11-15',
   minimumTierWithoutPromoGbPerDay: 100,
 }
 
@@ -735,6 +791,8 @@ export interface PricingBundle {
    * Classic paygRateUsd is unchanged.
    */
   defenderIsocRateUsd: number
+  /** The rest of the Defender ISOC price list. See IsocRates. */
+  isoc: IsocRates
 }
 
 export const STATIC_PRICING_BUNDLE: PricingBundle = {
@@ -749,4 +807,5 @@ export const STATIC_PRICING_BUNDLE: PricingBundle = {
   basicLogsRateUsd: BASIC_LOGS_RATE_USD_PER_GB,
   auxiliaryLogsRateUsd: AUXILIARY_LOGS_RATE_USD_PER_GB,
   defenderIsocRateUsd: DEFENDER_ISOC_RATE_USD_PER_GB,
+  isoc: STATIC_ISOC_RATES,
 }

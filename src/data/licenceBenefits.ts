@@ -1,7 +1,7 @@
 // Microsoft Licence Benefit definitions for Sentinel billing credits
 // These benefits reduce billable Analytics GB/day — they do NOT reduce ingestion volume.
 
-export type M365Licence = 'none' | 'e3' | 'e5' | 'e5-security' | 'e7' | 'a5' | 'f5' | 'g5'
+export type M365Licence = 'none' | 'e3' | 'e5' | 'e5-security' | 'e7' | 'a5' | 'f5' | 'g5' | 'defender-suite'
 
 export interface LicenceDefinition {
   id: M365Licence
@@ -80,6 +80,16 @@ export const LICENCES: LicenceDefinition[] = [
     description: 'Same 5 MB Sentinel data grant as E5',
     includes: ['5 MB/user/day Microsoft 365 data grant'],
   },
+  {
+    // Eligible for Defender ISOC per the Learn ISOC overview. Whether it counts
+    // as a Security variant for the 5 MB grant on classic Sentinel is not
+    // stated, so the grant stays off for it (E5_QUALIFYING_LICENCES).
+    id: 'defender-suite',
+    label: 'Microsoft Defender Suite',
+    shortLabel: 'Defender Suite',
+    description: 'Eligible for Defender ISOC. 5 MB grant not confirmed, so not applied',
+    includes: [],
+  },
 ]
 
 // ─── E5 Data Grant ────────────────────────────────────────────────────────────
@@ -152,13 +162,14 @@ export const SECURITY_COPILOT_MONTHLY_CAP_SCUS = 10_000
 export const SECURITY_COPILOT_LICENCES: ReadonlySet<M365Licence> = new Set(['e5', 'e7'])
 
 /**
- * Licences that can opt into Defender ISOC.
- * The Ignite 2026 post names Microsoft 365 E5, Microsoft 365 E7 and Microsoft
- * Defender Suite. This calculator has no Defender Suite licence, so that path
- * cannot be selected here. E5 Security is not named in that post.
- * https://techcommunity.microsoft.com/blog/microsoftsentinelblog/ignite-2026-whats-new-in-microsoft-sentinel/4571174
+ * Licences that can use Defender ISOC: Microsoft Defender Suite, Microsoft 365
+ * E5 and Microsoft 365 E7. E5 Security, A5, F5 and G5 are not named.
+ * https://learn.microsoft.com/en-us/defender-xdr/isoc-overview
  */
-export const ISOC_ELIGIBLE_LICENCES: ReadonlySet<M365Licence> = new Set(['e5', 'e7'])
+export const ISOC_ELIGIBLE_LICENCES: ReadonlySet<M365Licence> = new Set(['e5', 'e7', 'defender-suite'])
+
+/** Plain-English list of the ISOC licences, for UI copy. */
+export const ISOC_ELIGIBLE_LICENCES_LABEL = 'Microsoft 365 E5, E7 or Microsoft Defender Suite'
 
 export function isocBillingAllowed(licence: M365Licence): boolean {
   return ISOC_ELIGIBLE_LICENCES.has(licence)

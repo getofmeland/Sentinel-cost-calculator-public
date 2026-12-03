@@ -2,10 +2,11 @@ import { useState, useEffect, useMemo } from 'react'
 import { LOG_SOURCES, DAYS_PER_MONTH, RetentionStrategy, type AnalyticsBillingMode } from '../data/pricing'
 import { GROUP_LABELS, GROUP_ORDER } from '../data/sourceGroups'
 import { LogTierKey, DEFAULT_LOG_TIER, getTierDefinition, defaultSelectedRetentionDays } from '../data/logTiers'
-import { M365Licence, LICENCES, isocBillingAllowed } from '../data/licenceBenefits'
+import { M365Licence, LICENCES, ISOC_ELIGIBLE_LICENCES_LABEL, isocBillingAllowed } from '../data/licenceBenefits'
 import { summariseIngestion, estimateSourceGbPerDay, scaledDeviceCount } from '../utils/ingestion'
 import { computeLicenceBenefits } from '../utils/licenceBenefits'
-import { computeTierOptions, defenderIsocMonthlyUsd, promoTierSignupOpen, splitIsocAnalyticsGb } from '../utils/tiers'
+import { computeTierOptions, promoTierSignupOpen } from '../utils/tiers'
+import { computeIsocMonthly } from '../utils/isoc'
 import { getDefaultTier } from '../data/tierPlacement'
 import { CompliancePresetId, getPreset } from '../data/compliancePresets'
 import { TshirtSize, TSHIRT_SIZES, DEFAULT_TSHIRT_SIZE, getSizeMultiplier } from '../data/tshirtSizes'
@@ -285,16 +286,16 @@ export function IngestionEstimator({ onPresetChange }: Props) {
       + summary.retentionMonthlyCostUsd
       + computeMonthly,
   )
-  // ISOC bills additional data only. Listed native Defender and Entra sources
-  // are included in the benefit and are not on the paid meter.
-  const isocVolume = splitIsocAnalyticsGb(summary.rows)
-  const isocMonthly = Math.max(
-    0,
-    defenderIsocMonthlyUsd(isocVolume.paidGbPerDay, pricing.defenderIsocRateUsd)
-      + summary.dataLakeDailyCostUsd * DAYS_PER_MONTH
-      + summary.retentionMonthlyCostUsd
-      + computeMonthly,
-  )
+  // ISOC bills additional data only. Listed native Defender sources are
+  // included in the benefit and are not on the paid meter. Retention and lake
+  // use the ISOC price list, and included Defender data follows Microsoft's
+  // extended-retention rule (utils/isoc.ts). The P2 allowance is reported, not
+  // applied, because Microsoft has not said whether it covers the ISOC meter.
+  const isocLines = computeIsocMonthly(summary.rows, pricing, {
+    enabled: defenderEnabled,
+    enrolledServers: totalEnrolledServers,
+  })
+  const isocMonthly = Math.max(0, isocLines.totalExComputeUsd + computeMonthly)
   const optimisedMonthly = billing === 'defender-isoc' ? isocMonthly : classicOptimisedMonthly
 
   // ── Handlers ───────────────────────────────────────────────────────────
@@ -495,6 +496,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
       recommendedTierLabel: recommendedOption?.label ?? 'Pay-as-you-go',
       analyticsBilling: billing,
       defenderIsocRateUsd: pricing.defenderIsocRateUsd,
+      pricing,
       licensedSeats: clampLicensedSeats(licensedSeats, userCount),
       userCount,
       region: regionDisplayName,
@@ -813,14 +815,14 @@ export function IngestionEstimator({ onPresetChange }: Props) {
         <ComputeCostPanel config={computeConfig} onChange={setComputeConfig} />
         {isocHeldForEligibleLicence && !eligibleForIsoc && (
           <p className="text-sm text-light/80 rounded-lg border border-white/15 bg-surface px-4 py-3">
-            Defender ISOC needs Microsoft 365 E5 or E7, so this estimate is using classic Sentinel billing.
-            Choose E5 or E7 again in this session to turn Defender ISOC back on.
+            Defender ISOC needs {ISOC_ELIGIBLE_LICENCES_LABEL}, so this estimate is using classic Sentinel billing.
+            Choose one of those licences again in this session to turn Defender ISOC back on.
           </p>
         )}
         <TierComparison
           analyticsGbPerDay={licenceBenefits.billableAnalyticsGbPerDay}
-          isocPaidGbPerDay={isocVolume.paidGbPerDay}
-          isocIncludedGbPerDay={isocVolume.includedGbPerDay}
+          isocPaidGbPerDay={isocLines.paidGbPerDay}
+          isocIncludedGbPerDay={isocLines.includedGbPerDay}
           classicAnalyticsMonthlyUsd={analyticsCommitmentMonthly}
           dataLakeGbPerDay={summary.dataLakeGbPerDay}
           analyticsBilling={billing}
@@ -843,6 +845,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
           analyticsBilling={billing}
           onAnalyticsBillingChange={setAnalyticsBilling}
           isocEligible={isocBillingAllowed(licence)}
+          isoc={isocLines}
         />
       </div>
 

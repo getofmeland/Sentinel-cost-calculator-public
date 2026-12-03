@@ -40,7 +40,7 @@ export interface BrandConfig {
 
 const brand: BrandConfig = {
   name: 'Sentinel Cost Calculator',
-  tagline: 'Microsoft Sentinel SIEM — Pricing Estimator',
+  tagline: 'Microsoft Sentinel and Defender ISOC cost estimator',
   websiteUrl: 'https://www.cloudsecurityinsider.com',
   colours: {
     primary: '#a218ff',

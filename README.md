@@ -1,6 +1,6 @@
 # Sentinel Cost Calculator
 
-A client-side cost calculator for Microsoft Sentinel SIEM deployments. Built for UK mid-market organisations evaluating or optimising their Sentinel spend, and usable from 100 up to 50,000 users across two size segments — SMB/Mid-market and Enterprise. It opens on the Microsoft sources an MXDR service runs on, so the first screen is a realistic deployment rather than an empty form.
+A client-side cost calculator for Microsoft Sentinel, covering classic Sentinel billing and Defender ISOC for Microsoft 365 E5, E7 and Microsoft Defender Suite customers. Built for UK mid-market organisations evaluating or optimising their Sentinel spend, and usable from 100 up to 50,000 users across two size segments — SMB/Mid-market and Enterprise. It opens on the Microsoft sources an MXDR service runs on, so the first screen is a realistic deployment rather than an empty form.
 
 **Live tool:** [calculator.cloudsecurityinsider.com](https://calculator.cloudsecurityinsider.com)
 
@@ -28,6 +28,7 @@ A client-side cost calculator for Microsoft Sentinel SIEM deployments. Built for
 | **Extended retention costing** | Per-source retention beyond the free window, split by tier |
 | **Compliance presets** | One-click retention configuration for ISO 27001, NHS DSPT, FCA, PCI DSS 4.0 |
 | **Licence benefits modelling** | M365 E5 data grant and Defender for Servers P2 free allocation |
+| **Defender ISOC comparison** | Classic Sentinel against Defender ISOC on the ISOC price list, including Microsoft's 180-day rule for extending Defender data retention, with the terms of opting in |
 | **Data lake compute** | Opt-in custom graph and notebook (Advanced Data Insights) meters, billed per vCore-hour |
 | **Ingestion analysis** | Paste real `Usage` query results to get a ranked, costed list of savings |
 | **Share and export** | Shareable links, saved state, CSV export and a print stylesheet |
