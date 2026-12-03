@@ -230,15 +230,21 @@ export function IngestionEstimator({ onPresetChange }: Props) {
   // Defaults to userCount so an untouched estimate behaves as before; the
   // moment someone enters a seat count it takes over.
   const effectiveSeats = clampLicensedSeats(licensedSeats, userCount) ?? userCount
-  const licenceBenefits = computeLicenceBenefits(
+  const licenceDraft = computeLicenceBenefits(
     summary.rows, summary.analyticsGbPerDay, licence,
     effectiveSeats, defenderEnabled, totalEnrolledServers, pricing,
   )
   const commitmentOptions = computeTierOptions(
-    licenceBenefits.billableAnalyticsGbPerDay,
+    licenceDraft.billableAnalyticsGbPerDay,
     pricing,
     fxRate,
     promoTierSignupOpen(),
+  )
+  const recommendedAnalyticsRateUsd = commitmentOptions.find(o => o.isRecommended && !o.isPayg)?.tier?.effectiveRateUsd ?? pricing.paygRateUsd
+  const licenceBenefits = computeLicenceBenefits(
+    summary.rows, summary.analyticsGbPerDay, licence,
+    effectiveSeats, defenderEnabled, totalEnrolledServers, pricing,
+    recommendedAnalyticsRateUsd,
   )
 
   const hasCustomPerSource = Object.keys(retention).length > 0
@@ -252,7 +258,6 @@ export function IngestionEstimator({ onPresetChange }: Props) {
     )
 
   const licenceLabel = LICENCES.find(l => l.id === licence)?.label ?? licence
-  const recommendedAnalyticsRateUsd = commitmentOptions.find(o => o.isRecommended && !o.isPayg)?.tier?.effectiveRateUsd ?? pricing.paygRateUsd
 
   // Opt-in compute is independent of ingestion volume and of commitment tiers,
   // so it is added identically to every scenario rather than being discounted.
@@ -758,6 +763,7 @@ export function IngestionEstimator({ onPresetChange }: Props) {
           onAnalyticsBillingChange={setAnalyticsBilling}
           p2ServerOverride={p2Servers}
           onP2ServerOverrideChange={setP2Servers}
+          valuationRateUsd={recommendedAnalyticsRateUsd}
         />
         <ComputeCostPanel config={computeConfig} onChange={setComputeConfig} />
         {heldBilling && !eligibleForIsoc && (

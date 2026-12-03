@@ -43,6 +43,8 @@ interface Props {
   /** Null uses the server counts from the ingestion tab */
   p2ServerOverride: number | null
   onP2ServerOverrideChange: (n: number | null) => void
+  /** Recommended tier rate. The "you save" figures use this, not pay-as-you-go. */
+  valuationRateUsd?: number
 }
 
 function formatScus(n: number): string {
@@ -131,6 +133,7 @@ export function LicenceBenefits({
   onAnalyticsBillingChange,
   p2ServerOverride,
   onP2ServerOverrideChange,
+  valuationRateUsd,
 }: Props) {
   const { pricing, fxRate, eurRate, displayCurrency } = usePricing()
   const [alwaysFreeExpanded, setAlwaysFreeExpanded] = useState(false)
@@ -143,6 +146,7 @@ export function LicenceBenefits({
     defenderEnabled,
     totalEnrolledServers,
     pricing,
+    valuationRateUsd ?? pricing.paygRateUsd,
   )
 
   const selectedLicence = LICENCES.find(l => l.id === licence)!

@@ -49,6 +49,14 @@ export function computeLicenceBenefits(
   defenderServersEnabled: boolean,
   totalEnrolledServers: number,
   pricing: PricingBundle = STATIC_PRICING_BUNDLE,
+  /**
+   * Rate used to turn a granted gigabyte into a "you save" figure.
+   * The headline total is already net of the grant, so this only affects the
+   * saving that is shown beside it. Pass the recommended tier's effective
+   * rate; pay-as-you-go overstates the saving once a commitment is the
+   * better option.
+   */
+  valuationRateUsd: number = pricing.paygRateUsd,
 ): LicenceBenefitResult {
   // ── E5 Data Grant ────────────────────────────────────────────────────────
   const e5IsActive = E5_QUALIFYING_LICENCES.has(licence)
@@ -72,7 +80,7 @@ export function computeLicenceBenefits(
     ? round2(Math.min(e5AllowanceGbPerDay, e5EligibleAnalyticsGbPerDay))
     : 0
 
-  const e5SavedMonthlyUsd = round2(e5GrantGbPerDay * DAYS_PER_MONTH * pricing.paygRateUsd)
+  const e5SavedMonthlyUsd = round2(e5GrantGbPerDay * DAYS_PER_MONTH * valuationRateUsd)
 
   // ── Defender for Servers P2 ──────────────────────────────────────────────
   const defenderServersIsActive = defenderServersEnabled
@@ -101,7 +109,7 @@ export function computeLicenceBenefits(
     : 0
 
   const defenderServersSavedMonthlyUsd = round2(
-    defenderServersGrantGbPerDay * DAYS_PER_MONTH * pricing.paygRateUsd,
+    defenderServersGrantGbPerDay * DAYS_PER_MONTH * valuationRateUsd,
   )
 
   // ── Totals ───────────────────────────────────────────────────────────────
